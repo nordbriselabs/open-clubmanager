@@ -211,6 +211,112 @@ func TestUnnamedStartWithoutTheSegmentOfAKnownLack(t *testing.T) {
 	c.wantBase(e, e.sync(), x, 1, 2, 3)
 }
 
+// remembers lets e check the snapshots at paths, as an earlier sync that did not get far.
+func (n *node) remembers(paths ...string) {
+	n.t.Helper()
+	n.refresh()
+	for _, path := range paths {
+		if got := n.complete(n.validSnapshot(path)); !got.final() {
+			n.t.Fatalf("%s is %+v", path, got)
+		}
+	}
+}
+
+// A of a is replaced by A2, and B of r does not get to the position of A. B names a position
+// that does not count, as the device of that stream did not sign the file, or as it does not
+// lead to the cutoff of a removed device. Nobody has to get there, so A2 is used.
+func TestUnnamedStartPastAForeignPosition(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"signature", "cutoff"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			c := openClub(t, 3)
+			z := newNode(t, "z", c.mem)
+			c.a.admit(z, acl.RoleBoard)
+			z.sync()
+			foreign := c.at(1)
+			foreign[z.dev.ID] = segment.Frontier{Seq: 1, Hash: ptrTo(wire.Hash([]byte("made up")))}
+			if kind == "signature" {
+				c.mem.Put(layout.SegmentPath(z.dev.ID, core, 1), []byte("made up"))
+			} else {
+				for i := range 2 {
+					z.member(50+i, "Of", "Z")
+					z.sync()
+				}
+				c.a.sync()
+				if at := c.a.frontiers(core)[z.dev.ID]; at.Seq != 2 {
+					t.Fatalf("z stands at %+v", at)
+				}
+				if _, err := c.a.club.Revoke(ctx, z.dev.ID, nil); err != nil {
+					t.Fatal(err)
+				}
+				c.remove(layout.SegmentPath(z.dev.ID, core, 1))
+			}
+			syncAll(c.a, c.r)
+			c.noneBy(c.a, c.r, z)
+			hlc := func(after int) string { return hlcAt(time.Now().Add(time.Duration(after)*time.Second), 0) }
+			// Those of a do not name the stream of z, as if a had not read it yet.
+			c.a.sealSnapshot(core, hlc(1), nil, c.at(3))
+			c.r.sealSnapshot(core, hlc(2), lacks(2, 3), foreign)
+			a2, _ := c.a.sealSnapshot(core, hlc(3), nil, c.at(3))
+			c.remove(c.path(2))
+			e := c.a.unnamed()
+			c.wantBase(e, e.sync(), a2, 1, 2, 3)
+		})
+	}
+}
+
+// The oldest snapshot is known to lack a change whose segment is gone, and names a later
+// segment that is gone too. Another one stops before that, so it is no start: nothing would say
+// that a change is missing.
+func TestUnnamedStartUsesNoneThatStopsBeforeAPassedOne(t *testing.T) {
+	t.Parallel()
+	c := openClub(t, 3)
+	x := c.seals(c.a, 1, 3, lacks(2))
+	c.seals(c.r, 2, 1, lacks(2, 3))
+	e := c.a.unnamed()
+	e.remembers(x)
+	for seq := 1; seq <= 3; seq++ {
+		c.remove(c.path(seq))
+	}
+	wantIncomplete(t, e, e.sync(), ScopeStart{Reason: StartReplayUnverified})
+}
+
+// A snapshot that covers the oldest one lacks a change whose segment cannot be read now.
+// Nothing is known then, so the scope waits without a warning.
+func TestUnnamedStartWaitsForAnUnreadableSegment(t *testing.T) {
+	t.Parallel()
+	c := openClub(t, 4)
+	oldest := c.seals(c.a, 1, 3, lacks(4))
+	c.seals(c.r, 2, 4, lacks(2))
+	c.remove(c.path(1))
+	e := c.a.unnamed()
+	// The first attempt finds what the other one lacks, and then fails.
+	e.exec(`CREATE TRIGGER test_stop BEFORE INSERT ON sync_scopes BEGIN SELECT RAISE(ABORT, 'stop'); END`)
+	e.refresh()
+	if _, err := e.eng.Sync(ctx); err == nil {
+		t.Fatal("sync went through")
+	}
+	e.exec(`DROP TRIGGER test_stop`)
+	e.eng.Tr = &failingGet{Transport: c.mem, path: c.path(2)}
+	wantIncomplete(t, e, e.sync(), ScopeStart{Reason: StartReplayUnverified})
+	e.eng.Tr = c.mem
+	c.wantBase(e, e.sync(), oldest, 1, 2, 3, 4)
+}
+
+// The oldest one is open. A later one is remembered to lack a single change, which is there.
+// So it can be completed, although a segment below it is gone that it holds.
+func TestUnnamedStartFromOneRememberedToLack(t *testing.T) {
+	t.Parallel()
+	c := openClub(t, 3)
+	c.seals(c.a, 1, 1, lacks(1, 2, 3))
+	x2 := c.seals(c.r, 2, 3, lacks(2))
+	e := c.a.unnamed()
+	e.remembers(x2)
+	c.remove(c.path(1))
+	c.wantBase(e, e.sync(), x2, 1, 2, 3)
+}
+
 // searchingStarts are the ways to start that search for a snapshot, with the same choice.
 var searchingStarts = map[string]func(c *voidClub) *node{
 	"without an entry": func(c *voidClub) *node { return c.a.unnamed() },
@@ -277,6 +383,37 @@ func TestSearchKeepsWhatOnlyTheOpenOneHolds(t *testing.T) {
 		c.wantFrom(e, open)
 		if !e.has("m3") {
 			t.Error("the change is missing")
+		}
+	})
+}
+
+// A complete one that does not get to the position of the open one holds a change of a whose
+// segment is gone. A later complete one lacks that change and covers only the open one. It is
+// not used, as nothing would say that the change is missing.
+func TestSearchKeepsWhatASkippedCompleteOneHolds(t *testing.T) {
+	t.Parallel()
+	searching(t, func(t *testing.T, start func(c *voidClub) *node) {
+		c := openClub(t, 3)
+		m := c.a.member(50, "Of", "A")
+		c.a.sync()
+		ofA := c.a.frontiers(core)[c.a.dev.ID]
+		if ofA.Seq != 1 {
+			t.Fatalf("a stands at %+v", ofA)
+		}
+		c.noneBy(c.a)
+		e := start(c)
+		open := c.seals(c.a, 1, 3, without(m.ID))
+		at := c.at(2)
+		at[c.a.dev.ID] = ofA
+		skipped, _ := c.a.sealSnapshot(core, hlcAt(time.Now().Add(2*time.Second), 0), lacks(3), at)
+		later := c.seals(c.r, 3, 3, nil) // r has not received the change of a
+		e.believesComplete(skipped)
+		e.believesComplete(later)
+		c.remove(c.path(3))
+		c.remove(layout.SegmentPath(c.a.dev.ID, core, 1))
+		rep := e.sync()
+		if e.coreBase() != open || len(rep.Bases) != 1 || !rep.Bases[0].MayLack {
+			t.Errorf("from %q, want %q, notices %+v", e.coreBase(), open, rep.Bases)
 		}
 	})
 }

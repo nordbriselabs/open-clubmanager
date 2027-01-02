@@ -198,10 +198,12 @@ func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *check
 	return b, st, nil
 }
 
-// rebuildSnapshot is findSnapshot for a rebuild after a revocation (§17.4)
-// of a scope without a pinned checkpoint entry: the oldest snapshot that
-// passes every check of §15.1 and also reaches need (bridge), with the
-// verified segments that close its gap. An older valid snapshot that falls
+// rebuildSnapshot chooses the base for a rebuild after a revocation (§17.4)
+// of a scope without a pinned checkpoint entry. Unlike findSnapshot it does not
+// yet check a snapshot against its own segments, nor compare it with others. So
+// its base may lack changes this device has (ADR 0015, section 4; #998). It
+// returns the oldest snapshot that passes every check of §15.1 and also reaches
+// need (bridge), with the verified segments that close its gap. An older valid snapshot that falls
 // short of need, because segments after its frontier are missing (deleted
 // by a folder writer, compacted, still syncing) or do not verify, is
 // skipped: loading it would roll back data this device already verified.

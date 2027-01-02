@@ -2892,7 +2892,8 @@ prevents duplicates whenever it can see them.
   - It MUST then get to every position the open ones name that it is used instead of: by its
     own positions, or by verified segments in the folder from there on. Otherwise a change
     would be lost whose segment is gone. A position does not count if the device of the stream
-    did not sign that file, or if it does not lead on to the cutoff of a removed device.
+    did not sign that file, or if it does not lead on to the cutoff of a removed device. The
+    positions of a complete one that was passed over for this count in the same way.
   - It MUST hold everything that each valid snapshot it covers holds, as above.
   - **Without an entry** the oldest valid snapshot that is complete or can be completed is used,
     with the changes it lacks loaded in the same transaction. If it contradicts an older one

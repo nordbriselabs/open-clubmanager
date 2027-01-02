@@ -23,39 +23,82 @@ type openSearch struct {
 	chain []*acl.Version
 	scope db.Scope
 	segs  map[string]map[uint64]string
-	// reach are the highest positions of the snapshots passed over. They may hold changes
-	// whose segments are gone, so another one is used only if it gets there as well.
-	reach map[string]target
+	// over are the snapshots passed over. They may hold changes whose segments are gone, so
+	// another one is used only if it gets to their positions as well.
+	over []*overSnapshot
 	// missing are segments without a file that the check of a snapshot stopped at.
 	missing []segmentRef
 }
 
-func (e *Engine) newOpenSearch(ctx context.Context, chain []*acl.Version, s db.Scope) (*openSearch, error) {
-	segs, err := e.scopeSegments(ctx, s)
-	return &openSearch{e: e, chain: chain, scope: s, segs: segs, reach: map[string]target{}}, err
+// overSnapshot is a snapshot an openSearch passed over.
+type overSnapshot struct {
+	file    snapshotFile
+	streams map[string]segment.Frontier
+	// checked: it was checked against its own segments, and waits is what that found.
+	checked bool
+	waits   []snapWait
 }
 
-// pass notes that the snapshot b was passed over.
-func (o *openSearch) pass(b *base) {
-	var waits []snapWait
+func (e *Engine) newOpenSearch(ctx context.Context, chain []*acl.Version, s db.Scope) (*openSearch, error) {
+	segs, err := e.scopeSegments(ctx, s)
+	return &openSearch{e: e, chain: chain, scope: s, segs: segs}, err
+}
+
+// pass notes that the snapshot b in the file c was passed over.
+func (o *openSearch) pass(c snapshotFile, b *base) {
+	p := &overSnapshot{file: c, streams: b.hdr.Streams}
 	if b.completion != nil {
-		waits = b.completion.found.waits
+		p.checked, p.waits = true, b.completion.found.waits
 	}
-	for d, fr := range b.hdr.Streams {
-		// Only the author of the snapshot vouches for such a position, and not the device of
-		// the stream. Nobody can or has to get there.
-		foreign := slices.ContainsFunc(waits, func(w snapWait) bool {
-			return w.ref.device == d && (w.kind == waitSignature || w.kind == waitCutoff)
-		})
-		if fr.Seq > o.reach[d].seq && !foreign {
-			o.reach[d] = target{seq: fr.Seq, hash: frontierHash(fr)}
+	o.over = append(o.over, p)
+}
+
+// reach returns the highest positions of the snapshots passed over, as far as they are known
+// to count. Only the author of a snapshot vouches for a file the device of the stream did not
+// sign, and for a position that does not lead to the cutoff of a removed device. Nobody can or
+// has to get there.
+func (o *openSearch) reach() map[string]target {
+	out := map[string]target{}
+	for _, p := range o.over {
+		for d, fr := range p.streams {
+			foreign := slices.ContainsFunc(p.waits, func(w snapWait) bool {
+				return w.ref.device == d && (w.kind == waitSignature || w.kind == waitCutoff)
+			})
+			if fr.Seq > out[d].seq && !foreign {
+				out[d] = target{seq: fr.Seq, hash: frontierHash(fr)}
+			}
 		}
 	}
+	return out
+}
+
+// checkOver checks the snapshots passed over that were not checked yet, and reports whether
+// there were any.
+func (o *openSearch) checkOver(ctx context.Context) (bool, error) {
+	any := false
+	for _, p := range o.over {
+		if p.checked {
+			continue
+		}
+		b, err := o.e.startCandidate(ctx, o.chain, p.file)
+		if err != nil {
+			return false, err
+		}
+		if b != nil {
+			found, err := o.e.checkComplete(ctx, o.chain, o.scope, b)
+			if err != nil {
+				return false, err
+			}
+			p.waits = found.waits
+		}
+		p.checked, any = true, true
+	}
+	return any, nil
 }
 
 // lacksNothing reports whether b is complete or can be completed now (complete).
 func (o *openSearch) lacksNothing(ctx context.Context, b *base) (bool, error) {
-	if open, err := o.surelyOpen(ctx, b.hdr); err != nil || open {
+	if open, err := o.surelyOpen(ctx, b); err != nil || open {
 		return false, err
 	}
 	done, err := o.e.complete(ctx, o.chain, o.scope, b)
@@ -70,13 +113,16 @@ func (o *openSearch) lacksNothing(ctx context.Context, b *base) (bool, error) {
 	return done.gone == nil && done.found.final(), nil
 }
 
-// surelyOpen reports whether a snapshot with the header h is open for a segment that is known
-// to be missing, without reading all others below it. With many old snapshots over one missing
-// segment that would take long. It never says so if a snapshot of the scope is remembered as
-// complete, as h may be that one or follow from it.
-func (o *openSearch) surelyOpen(ctx context.Context, h *segment.SnapshotHeader) (bool, error) {
-	if !slices.ContainsFunc(o.missing, func(r segmentRef) bool { return h.Streams[r.device].Seq >= r.seq }) {
+// surelyOpen reports whether the snapshot b is open for a segment that is known to be missing,
+// without reading all others below it. With many old snapshots over one missing segment that
+// would take long. It never says so if something final is remembered about b, or if a snapshot
+// of the scope is remembered as complete, as b may follow from that one.
+func (o *openSearch) surelyOpen(ctx context.Context, b *base) (bool, error) {
+	if !slices.ContainsFunc(o.missing, func(r segmentRef) bool { return b.hdr.Streams[r.device].Seq >= r.seq }) {
 		return false, nil
+	}
+	if own, err := o.e.recallVerdict(ctx, o.chain, b.hash); err != nil || (own != nil && own.final()) {
+		return false, err
 	}
 	known, err := o.e.completeSnapshots(ctx, o.chain, o.scope)
 	return err == nil && len(known) == 0, err
@@ -85,10 +131,18 @@ func (o *openSearch) surelyOpen(ctx context.Context, h *segment.SnapshotHeader) 
 // reaches reports whether a base with the header h gets to all positions of the snapshots
 // passed over, by its own and by the segments in the folder (bridge). Otherwise a change only
 // one of them still holds could be lost, and nothing would say so if it was the last one of
-// its stream.
+// its stream. Those passed over without a check are checked only if it does not get there
+// otherwise, as some of their positions may not count.
 func (o *openSearch) reaches(ctx context.Context, h *segment.SnapshotHeader) (bool, error) {
-	_, v, err := o.e.bridge(ctx, o.chain, o.scope, h.Streams, o.segs, o.reach)
-	return err == nil && v == gapClosed, err
+	for {
+		_, v, err := o.e.bridge(ctx, o.chain, o.scope, h.Streams, o.segs, o.reach())
+		if err != nil || v == gapClosed {
+			return err == nil, err
+		}
+		if more, err := o.checkOver(ctx); err != nil || !more {
+			return false, err
+		}
+	}
 }
 
 // startCandidate reads the snapshot c and returns it if it passes every check of §15.1, or
@@ -142,7 +196,7 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 			return nil, nil, err
 		} else if !ok {
 			passed = append(passed, c)
-			search.pass(b)
+			search.pass(c, b)
 			continue
 		}
 		if len(passed) == 0 {
@@ -151,6 +205,9 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 		if ok, err := search.reaches(ctx, b.hdr); err != nil {
 			return nil, nil, err
 		} else if !ok {
+			// It may hold what none of the others does, too.
+			passed = append(passed, c)
+			search.pass(c, b)
 			continue
 		}
 		others, err := e.compareOpen(ctx, chain, s, b, false, nil)
@@ -173,7 +230,8 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 // no start. The oldest of the rest is used if no valid snapshot contradicts it (compareOpen).
 // If one does, nobody can tell which of the two is wrong, and the scope does not start. The
 // one that is used has to cover those left out before it, as otherwise nobody compared it with
-// them, and to get to the positions of all before it.
+// them, and to get to the positions of all before it, also of those that lack nothing and did
+// not get to the positions of an open one.
 func (e *Engine) findOpen(ctx context.Context, chain []*acl.Version, s db.Scope, cands, passed []snapshotFile) (*base, *ScopeStart, error) {
 	search, err := e.newOpenSearch(ctx, chain, s)
 	if err != nil {
@@ -192,13 +250,13 @@ func (e *Engine) findOpen(ctx context.Context, chain []*acl.Version, s db.Scope,
 			return nil, nil, err
 		} else if over {
 			left = append(left, b.hdr.Streams)
-			search.pass(b)
+			search.pass(c, b)
 			continue
 		}
 		if ok, err := search.reaches(ctx, b.hdr); err != nil {
 			return nil, nil, err
 		} else if !ok || slices.ContainsFunc(left, func(at map[string]segment.Frontier) bool { return !covers(b.hdr.Streams, at) }) {
-			search.pass(b)
+			search.pass(c, b)
 			continue
 		}
 		done, err := e.complete(ctx, chain, s, b)
@@ -206,7 +264,7 @@ func (e *Engine) findOpen(ctx context.Context, chain []*acl.Version, s db.Scope,
 			return nil, nil, err
 		}
 		if done.gone != nil {
-			search.pass(b)
+			search.pass(c, b)
 			continue
 		}
 		others, err := e.compareOpen(ctx, chain, s, b, true, nil)
@@ -217,7 +275,7 @@ func (e *Engine) findOpen(ctx context.Context, chain []*acl.Version, s db.Scope,
 			return nil, contradicted(s, b, others), nil
 		}
 		if others.unread {
-			search.pass(b)
+			search.pass(c, b)
 			continue
 		}
 		return b, nil, nil
@@ -236,7 +294,8 @@ func contradicted(s db.Scope, b *base, others openComparison) *ScopeStart {
 
 // finalAfter returns the first of cands that searchBase takes on joining instead of the open
 // snapshot b it found: one that lacks nothing or can be completed, meets the same rules,
-// contradicts none it covers and gets to the positions of b. cands are those after b, over the
+// contradicts none it covers and gets to the positions of b and of each one that lacks nothing
+// and was passed over here before it. cands are those after b, over the
 // ones passed over for a contradiction, and replacement and minHLC those of searchBase. It
 // returns nil if there is none: then b is used, as nothing speaks against it. So nothing is
 // reported about the others. With the snapshot it returns the older ones that contradict a
@@ -246,7 +305,7 @@ func (e *Engine) finalAfter(ctx context.Context, chain []*acl.Version, cp *check
 	if err != nil {
 		return nil, nil, err
 	}
-	search.pass(b)
+	search.pass(snapshotFile{path: b.path}, b)
 	if _, err := search.lacksNothing(ctx, b); err != nil { // notes what is missing
 		return nil, nil, err
 	}
@@ -258,29 +317,34 @@ func (e *Engine) finalAfter(ctx context.Context, chain []*acl.Version, cp *check
 		if err != nil {
 			return nil, nil, err
 		}
-		if n == nil || !usable(n.hdr.Streams, search.segs) || floorConflict(n.hdr.Streams, sc.Frontiers) ||
-			(replacement && (n.hdr.ACLVersion < cp.ACL.Version || !reachesFloors(n.hdr.Streams, sc.Frontiers))) ||
-			slices.ContainsFunc(over, func(o passedOver) bool { return !covers(n.hdr.Streams, o.streams) }) {
+		if n == nil || floorConflict(n.hdr.Streams, sc.Frontiers) {
 			continue
 		}
-		ok, err := search.lacksNothing(ctx, n)
+		if ok, err := search.lacksNothing(ctx, n); err != nil {
+			return nil, nil, err
+		} else if !ok {
+			continue
+		}
+		ok := usable(n.hdr.Streams, search.segs) &&
+			(!replacement || (n.hdr.ACLVersion >= cp.ACL.Version && reachesFloors(n.hdr.Streams, sc.Frontiers))) &&
+			!slices.ContainsFunc(over, func(o passedOver) bool { return !covers(n.hdr.Streams, o.streams) })
 		if ok {
-			ok, err = search.reaches(ctx, n.hdr)
+			if ok, err = search.reaches(ctx, n.hdr); err != nil {
+				return nil, nil, err
+			}
 		}
-		if err != nil {
-			return nil, nil, err
+		if ok {
+			st := &ScopeStart{Scope: s}
+			used, _, _, err := e.replayAccepts(ctx, chain, s, sc, n, baseUse{candidate: true, passed: true}, nil, st)
+			if err != nil {
+				return nil, nil, err
+			}
+			if used != nil {
+				return used, st.FloorConflicts, nil
+			}
 		}
-		if !ok {
-			continue
-		}
-		st := &ScopeStart{Scope: s}
-		n, _, _, err = e.replayAccepts(ctx, chain, s, sc, n, baseUse{candidate: true, passed: true}, nil, st)
-		if err != nil {
-			return nil, nil, err
-		}
-		if n != nil {
-			return n, st.FloorConflicts, nil
-		}
+		// It may hold what none of the later ones does, too.
+		search.pass(c, n)
 	}
 	return nil, nil, nil
 }
