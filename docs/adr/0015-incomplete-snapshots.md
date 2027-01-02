@@ -2,8 +2,8 @@
 
 - **Status:** Accepted; the check of section 1 is built (#995), each device completes its
   own state and remembers what its base lacks (section 6, #996), and a start by the
-  checkpoint uses and compares completed states (sections 2 and 3, partly, #997). The
-  rest follows with #686, #997, #998 and #999
+  checkpoint (#997) or without an entry (first part of #998) uses and compares completed
+  states (sections 2 and 3). The rest follows with #686, #998 and #999
 - **Date:** 2027-01-01
 - **Issue:** #685
 - **Refines:** §8.4, §15.1, §15.2 and §17.4 of the
@@ -264,7 +264,9 @@ others, and going on after a refused candidate, for a scope with an entry.
   found. Otherwise a folder writer could hide it by spoiling a segment between the replaced one and
   the newer one. So it is with a replaced S0 that differs from a base that cannot be used after that.
   Any other contradiction ends the search, also one with a snapshot whose effects of void segments
-  nobody can prove.
+  nobody can prove. **Limit:** a snapshot that refutes a candidate that was passed over, by covering
+  it, need not be covered by the base used later. If neither of these two covers the other, nothing
+  compares them, and only the notice is left.
 - **In a rebuild**, until the rule on field clocks is built (section 4), only a base that lacks
   nothing may follow one that could not be used or a replaced S0 that differs: before, the rebuild
   stayed pending then, and the data stayed. An open base the scope rests on is not compared with
@@ -275,14 +277,32 @@ others, and going on after a refused candidate, for a scope with an entry.
   before and after one hold the same values for the same clocks. A later one that changes values
   without a new clock would make them contradict each other. It has to solve that first.
 
+*(Built with the first part of #998:)* a start without an entry, and the preference for a candidate
+that is complete or can be completed, without an entry and in the search for one with an entry.
+
+- **What only the open one holds.** The preferred one is not used if it does not get to the
+  positions of the open ones it is taken instead of, by its own and by the segments in the folder.
+  Otherwise a change would be lost whose segment is gone, and without any notice if it was the last
+  one of its stream. Positions do not count that the device of the stream did not sign, or that do
+  not lead to the cutoff of a removed device. With a missing segment this is rare: the preferred
+  one then has to be remembered as complete.
+- It also has to hold what each older one it covers holds, as any base after one that was passed
+  over. If it does not, a start without an entry ends with the contradiction. In a search with an
+  entry the open one is used that was accepted before.
+- **Without an entry, if all are open:** the one that is used has to cover each replaced one left out
+  before it, as in a search, and to get to the positions of all before it. If no snapshot can be
+  used, the scope waits, and the status says so without a warning. Floors do not exist here, and the
+  void segments are judged as before.
+- **Not changed:** the oldest snapshot that lacks nothing is used without a comparison, also if a
+  segment after it is missing (#505). The scope is incomplete then. A rebuild does not prefer a
+  complete candidate yet.
+
 **Not built yet:**
 
-- in a search, preferring a candidate that is complete or can be completed to an older open one
-  (section 2);
-- a start or a rebuild without an entry (#998), and the comparison before an approval (#686);
+- the rebuild (section 4), with and without an entry (#998), and the comparison before an approval
+  (#686);
 - the completed state in the proof after a fork (section 8): a snapshot of the lost branch that
-  lacks a change stays refused, as a start or rebuild without an entry would load it without the
-  change.
+  lacks a change stays refused, as a rebuild without an entry would load it without the change.
 
 **What the exception for a replaced S0 costs.** It hides no loss of anything S0 holds, as the
 snapshot that is used is itself checked against S0, and not only the one that replaced it. It can
@@ -620,7 +640,12 @@ has no effect any more, and the same warning today hits honest devices.
   snapshots do not contradict each other, with and without the segments between them. Among them are
   those with waiting changes, purges, edits of a row another device erased, older schema versions,
   and those around a restore, a removal and a fork of the access list.
-- **Still assumed, to be shown by tests:** findings 1 to 7.
+- **Shown by tests with #998** (`unnamedstart_test.go`, and a throwaway test for the rebuild, on
+  `main` at `94d4dc4`): findings 5 and 6. A device without an entry started from X without a
+  comparison. If a segment was gone as well, a rebuild after a removal took a change away for good
+  that the device had had before: without an entry also if a complete snapshot was there, and with an
+  entry (`kind: "streams"`, or the named snapshot gone) if there was nothing to compare X with.
+- **Still assumed, to be shown by tests:** findings 1 to 3.
 
 ### Changes to other documents
 

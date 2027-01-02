@@ -147,8 +147,7 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *check
 func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rebuild *acl.Version) (*base, *ScopeStart, error) {
 	sc, pinned := pinnedScope(cp, s)
 	if !pinned && rebuild == nil {
-		b, err := e.findSnapshot(ctx, chain, s)
-		return b, nil, err
+		return e.findSnapshot(ctx, chain, s)
 	}
 	var need map[string]target
 	if rebuild != nil {
@@ -434,39 +433,6 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 		return err
 	}
 	return e.rememberLacking(ctx, tx, s, b)
-}
-
-// findSnapshot returns the verified snapshot to start a scope from, or nil,
-// for a scope without a pinned checkpoint entry (§15.1; ADR 0005 section 6,
-// "Scopes gained later"; also every scope of a device that joined before
-// the checkpoint): among the snapshots that pass every check of §15.1, the
-// oldest one (normally the initial snapshot of §15.4, whose empty frontiers
-// mean every later change is replayed and verified segment by segment).
-// Scopes named by the pinned checkpoint start, and are rebuilt, in
-// startPinned; every other scope is rebuilt from rebuildSnapshot.
-func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope) (*base, error) {
-	cands, err := e.snapshotFiles(ctx, s)
-	if err != nil {
-		return nil, err
-	}
-	for _, c := range cands {
-		raw, err := e.get(ctx, c.path)
-		if errors.Is(err, transport.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		b, err := e.verifySnapshot(ctx, chain, c.en, raw)
-		if err != nil {
-			return nil, err
-		}
-		if b != nil {
-			b.path = c.path
-			return b, nil
-		}
-	}
-	return nil, nil
 }
 
 // snapshotFile is a snapshot file of the folder whose name matches §6.

@@ -1746,12 +1746,12 @@ an old app version may name it. A joining device adds the missing changes from t
 segments in both cases ([§15.1](#151-snapshots), "Snapshots that lack changes"), so it
 starts with all data *(since #997)*. An app version from before that stays incomplete
 with a security warning. If a segment is gone as well, the two snapshots may still
-differ, and the device does not start. Without an entry for the scope there is nothing to
-compare with: when the
-device chooses its start, or a rebuild its base, from the folder alone, it
-may take the incomplete one. It then takes the missing changes from the segments;
-without their files they are missing, and the device only reports that it cannot rule that
-out ([§15.1](#151-snapshots)). Compaction
+differ, and the device does not start. So it is for a scope without an entry *(since
+#998)*. If no other snapshot shows what is missing, the device starts and reports that it
+cannot rule out that changes are missing ([§15.1](#151-snapshots)). A **rebuild** may still
+take the incomplete one as its base. Without an entry it takes the missing changes from the
+segments only afterwards. If a segment is gone, it may so lose a change the device had
+before; the rule against that follows with #998. Compaction
 ([§15.2](#152-compaction)) is not implemented; its replay check has to refuse such a
 snapshot as a base.
 
@@ -2886,6 +2886,23 @@ prevents duplicates whenever it can see them.
     one that could not be used, or a replaced S0 that differs. An open base the scope rests on
     is not compared with the snapshots that cover it, as its state is in the database already.
 
+  *(Since #998, for a start that searches for a snapshot: without an entry, for a replacement
+  or for `kind: "streams"`:)* A candidate that is complete, or that can be completed, is
+  preferred to an older open one.
+  - It MUST then get to every position the open ones name that it is used instead of: by its
+    own positions, or by verified segments in the folder from there on. Otherwise a change
+    would be lost whose segment is gone. A position does not count if the device of the stream
+    did not sign that file, or if it does not lead on to the cutoff of a removed device.
+  - It MUST hold everything that each valid snapshot it covers holds, as above.
+  - **Without an entry** the oldest valid snapshot that is complete or can be completed is used,
+    with the changes it lacks loaded in the same transaction. If it contradicts an older one
+    after an open one was passed over, the scope does not start, with the security warning
+    above. If all are open, those replaced by their author are left out, and the oldest of the
+    rest is used if it meets the rules for an open base above. It also has to cover each
+    replaced one before it, and to get to the positions of all before it. If one contradicts it,
+    the scope does not start, with the same warning. If there are valid snapshots and none can
+    be used for another reason, the scope waits, and the report says so without a warning.
+
   For **every** readable scope, each sync reports the file and the author of its base if that
   lacked changes that were added, and if it cannot rule out that changes are missing, as a
   segment below the positions could not be checked ([§8.4](#84-rollback-protection), "Changes
@@ -2905,8 +2922,8 @@ prevents duplicates whenever it can see them.
   Then the scope does not start unless the author of S0 wrote a newer one. If that author
   made something up in the newer one, and a segment below the older one is missing, only the
   notice is left. With nothing to compare an open base with, it is only reported.
-  **Not built yet:** a start or a rebuild without an entry, to prefer a complete candidate to an
-  older open one, and the completed state in the proof a snapshot needs after a fork
+  **Not built yet:** a rebuild without an entry, the check that a rebuild from an open base loses
+  nothing the device has, and the completed state in the proof a snapshot needs after a fork
   ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md), section 4) (#998);
   the use for approvals (#686). The app does not show the notices (#999).
 - **Purge marks of an adopted snapshot.** A device that adopts a snapshot
@@ -2987,7 +3004,8 @@ prevents duplicates whenever it can see them.
   joining or rebuilding device starts from the oldest valid snapshot that is
   *usable*: for every stream of the scope, the segments after the snapshot's
   frontier are present without gap up to the newest one, or the frontier is
-  at or beyond it. A rebuilding device also requires the snapshot to reach
+  at or beyond it. For a start, one that is complete or can be completed comes before an older
+  open one ("Snapshots that lack changes" above). A rebuilding device also requires the snapshot to reach
   the stream positions it already verified, with the verified segments up to
   them in the folder ([§17.4](#174-revoking-a-device)); usability up to the
   newest segment present is not enough, since a folder writer can delete the
