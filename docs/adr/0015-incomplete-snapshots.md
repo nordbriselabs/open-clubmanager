@@ -211,7 +211,9 @@ completed pinned snapshot or replacement, the notice, and the warning that names
 with an entry loads its base in the same way, as it makes the same comparison. An S0 or a base
 that lacks the changes of a segment that is gone is not used (section 1); an S0 is passed over
 then, as if its own file were gone. **Not built yet:** the rules for a replaced S0 and for an
-open snapshot against older and later ones, and going on after a refused candidate. Until then an
+open snapshot against older and later ones, going on after a refused candidate, and the completed
+state in the proof after a fork (section 8): a snapshot of the lost branch that lacks a change
+stays refused, as a start or rebuild without an entry would load it without the change. Until then an
 S0 that is open and differs counts as a contradiction, which starts nothing.
 
 **What the exception for a replaced S0 costs.** It hides no loss of anything S0 holds, as the

@@ -2823,8 +2823,10 @@ prevents duplicates whenever it can see them.
   round, the device does not compare a base it could not check in full with the older and
   the later snapshots, and only reports it.
   **Not built yet:** both of that, and to go on with the next candidate after a refused
-  replacement (rest of #997); a start or a rebuild without an entry (#998); the use for
-  approvals (#686). The app does not show the notices (#999).
+  replacement (rest of #997); a start or a rebuild without an entry, and the completed state
+  in the proof a snapshot needs after a fork ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md),
+  section 4) (#998);
+  the use for approvals (#686). The app does not show the notices (#999).
 - **Purge marks of an adopted snapshot.** A device that adopts a snapshot
   without replaying the history it covers (joining, rebuilding after a
   revocation or after compaction, returning after a long time) MUST list

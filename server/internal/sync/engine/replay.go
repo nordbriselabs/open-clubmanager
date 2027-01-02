@@ -94,14 +94,11 @@ type FloorConflict struct {
 // replay base S0 it takes the oldest valid usable snapshot other than c that
 // c covers (S0.frontier[d] ≤ c.frontier[d] for every stream d). It verifies
 // every segment after S0's frontiers up to c's frontiers (§13.2) and
-// compares the normalized states in memory (replica.CompareReplay). On both
-// sides that is the completed state (complete; ADR 0015, section 3): a
-// snapshot that only lacks changes contradicts no other one. Without
+// compares the normalized states in memory (replica.CompareReplay). Without
 // S0, or with a covered segment missing or failing verification, the result
 // is never ReplayEqual. It reads the folder and the local database but
 // writes neither, but for void and invalid segments found below the own base
-// (rememberBaseFinds) and what the check of a snapshot found (checkComplete).
-// It runs within a sync run (scope keys of the run).
+// (rememberBaseFinds). It runs within a sync run (scope keys of the run).
 func (e *Engine) compareReplay(ctx context.Context, chain []*acl.Version, s db.Scope, c *base) (ReplayResult, error) {
 	return e.compareReplayFrom(ctx, chain, s, c, false, nil)
 }
@@ -110,6 +107,12 @@ func (e *Engine) compareReplay(ctx context.Context, chain []*acl.Version, s db.S
 // than c by its HLC, as on joining (ADR 0005 section 6: "an older usable
 // snapshot S0 that it covers"). floors are the floors of the scope's entry
 // in the pinned enrollment checkpoint, or nil without one (replayBase).
+// With older, both sides are also the completed states (complete; ADR 0015,
+// section 3), so that a snapshot that only lacks changes contradicts no other
+// one, and what the checks found is stored (checkComplete). Only replayAccepts
+// does that, as such a base has to be loaded with these changes (loadBase).
+// Elsewhere a base is loaded as it is, so it must not pass for its completed
+// state (proveSnapshot).
 //
 // If the replay meets a void segment, S0 has to provably cover none: a second
 // replay from such a base decides, or the result is ReplayVoidUnproven.
@@ -159,7 +162,7 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 			!covers(c.hdr.Streams, s0.hdr.Streams) || floorConflict(s0.hdr.Streams, floors)) {
 			s0 = nil
 		}
-		if s0 != nil {
+		if s0 != nil && older {
 			if done, err := e.complete(ctx, chain, s, s0); err != nil {
 				return failed, err
 			} else if done.gone != nil {
@@ -225,20 +228,23 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 		}
 	}
 	res.Device, res.Seq = "", 0
-	from, err := e.complete(ctx, chain, s, s0) // checked when it was chosen
-	if err != nil {
-		return failed, err
+	base, follows := s0.state, true
+	if older {
+		from, err := e.complete(ctx, chain, s, s0) // checked when it was chosen
+		if err != nil {
+			return failed, err
+		}
+		// If S0 is complete and c is what follows from it, c is complete as well. Otherwise
+		// it is checked too.
+		base, follows = from.state, from.found.verdict == snapComplete
 	}
-	// If S0 is complete and c is what follows from it, c is complete as well. Otherwise it
-	// is checked too.
-	follows := from.found.verdict == snapComplete
 	var diff *replica.Difference
 	if follows {
-		if diff, err = replica.CompareReplay(ctx, s, c.state, from.state, changes); err != nil {
+		if diff, err = replica.CompareReplay(ctx, s, c.state, base, changes); err != nil {
 			return failed, err
 		}
 	}
-	if !follows || diff != nil {
+	if older && (!follows || diff != nil) {
 		to, err := e.complete(ctx, chain, s, c)
 		if err != nil {
 			return failed, err
@@ -249,7 +255,7 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 			return res, nil
 		}
 		if !follows || len(to.added) > 0 {
-			if diff, err = replica.CompareReplay(ctx, s, to.state, from.state, changes); err != nil {
+			if diff, err = replica.CompareReplay(ctx, s, to.state, base, changes); err != nil {
 				return failed, err
 			}
 		}
@@ -263,7 +269,7 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 		res.Verdict, res.Diff = ReplayDifferent, diff
 		return res, nil
 	}
-	res.Verdict, res.complete = ReplayEqual, follows && c.completion == nil
+	res.Verdict, res.complete = ReplayEqual, older && follows && c.completion == nil
 	return res, nil
 }
 
@@ -323,12 +329,14 @@ func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scop
 			continue
 		}
 		b.path = cand.path
-		done, err := e.complete(ctx, chain, s, b)
-		if err != nil {
-			return nil, conflicts, err
-		}
-		if done.gone != nil {
-			continue
+		if older {
+			done, err := e.complete(ctx, chain, s, b)
+			if err != nil {
+				return nil, conflicts, err
+			}
+			if done.gone != nil {
+				continue
+			}
 		}
 		return b, conflicts, nil
 	}

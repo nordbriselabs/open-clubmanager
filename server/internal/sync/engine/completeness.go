@@ -583,6 +583,10 @@ func (e *Engine) replayOwnSegments(ctx context.Context, chain []*acl.Version, s 
 		r := frontierRef(s, d, b.hdr)
 		walks[d] = &streamWalk{frontier: r, next: r}
 	}
+	// A rebuild must not bring back what fillBelow leaves out.
+	if err := e.rememberedInvalid(ctx, s, walks); err != nil {
+		return nil, nil, err
+	}
 	run := e.newReplay()
 	s0, err := e.completeBelow(ctx, chain, s, b)
 	if err != nil {

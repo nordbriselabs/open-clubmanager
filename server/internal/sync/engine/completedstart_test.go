@@ -29,6 +29,28 @@ func (n *node) pins(path string) *node {
 	return c
 }
 
+// believesComplete lets n take the snapshot at path as it is, like an app version from
+// before #997: it has the check of its own segments behind it and found nothing missing.
+func (n *node) believesComplete(path string) {
+	n.t.Helper()
+	n.refresh()
+	raw, err := n.tr.Get(ctx, path)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	tx, err := n.conn.BeginTx(ctx, nil)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := rememberComplete(ctx, tx, n.club.Head(), core, path, wire.Hash(raw)); err != nil {
+		n.t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		n.t.Fatal(err)
+	}
+}
+
 // wantComplete checks that n, with the sync rep, started the member data from path with
 // members 1 to 3 and without a deviation, and that nothing was left for fillBelow.
 func (n *node) wantComplete(rep *Report, path string) {
@@ -253,6 +275,21 @@ func TestRebuildFromAnIncompletePinnedSnapshot(t *testing.T) {
 	}
 	syncAll(a, b, c)
 	converged(t, []db.Scope{core}, a, b, c)
+}
+
+// A segment that is remembered as invalid ends its stream, also while its file is gone:
+// what lies above it is not added.
+func TestCompletenessAboveARememberedInvalidSegment(t *testing.T) {
+	t.Parallel()
+	c := newVoidClub(t, acl.RoleBoard)
+	c.write("cxc")
+	b := c.sealed(c.r, c.at(3))
+	c.remove(c.path(2))
+	c.a.wantCheck(b, snapLacking, []uint64{3}, []uint64{2})
+	c.a.exec(`INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq) VALUES (?, 'another base', ?, 2)`, core, c.w.dev.ID)
+	c.a.exec(`DELETE FROM sync_snapshot_verdicts`)
+	c.a.restart()
+	c.a.wantCheck(b, snapOpen, nil, []uint64{2})
 }
 
 // A final erasure among the changes added is listed with the author of its segment, not
