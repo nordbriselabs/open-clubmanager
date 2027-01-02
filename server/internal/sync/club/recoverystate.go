@@ -35,7 +35,9 @@ func unreadable(err error) error { return fmt.Errorf("%w: %w", ErrFolderUnreadab
 // remembers come to. Reading it changes nothing.
 type folderState struct {
 	*acl.Resolution
-	cands []acl.Candidate
+	// seen maps the SHA-256 of every ACL file that was read, also of an
+	// invalid one, to the version in its name.
+	seen  map[[32]byte]uint64
 	alone unpaired
 	// read is set if the folder itself held the club and ACL files. Without
 	// it the state rests on what this device remembers alone.
@@ -168,11 +170,7 @@ func openFolder(ctx context.Context, tr transport.Transport, kitText string) (*C
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	s := &folderState{}
-	if s.cands, s.alone, err = c.remoteCandidates(ctx); err == nil {
-		s.read = len(s.cands) > 0
-		s.Resolution, err = acl.Resolve(g, s.cands, nil)
-	}
+	s, err := c.readACL(ctx, nil, nil)
 	if err != nil {
 		kit.Wipe()
 		return nil, nil, nil, err

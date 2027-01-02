@@ -48,6 +48,22 @@ const (
 	rejectionType    = "ocm.join.rejected"
 )
 
+// Limits for the files of a join (§17.2). Everything every app version wrote fits: all
+// fields have a fixed size, except for the names in a request. Signatures have the limit
+// acl.MaxSigFile.
+const (
+	// maxRequestFile is the size of the largest join request. Its names (acl.MaxName)
+	// take up to 12 KiB in JSON, everything else less than 1 KiB. A request with longer
+	// names is malformed anyway (checkRequest).
+	maxRequestFile = 16 << 10
+	// maxJoinFile is the size of the largest challenge, reveal, invite marker and
+	// rejection. Each takes less than 400 bytes.
+	maxJoinFile = 4 << 10
+	// maxInviteID is the longest invite id a rejection repeats. An invite has one of 7
+	// characters.
+	maxInviteID = 64
+)
+
 // inviteMarker is invites/<marker>.json.
 type inviteMarker struct {
 	Type      string `json:"type"`
@@ -97,9 +113,12 @@ func (c *Club) publishInviteMarker(ctx context.Context, inv *Invite) error {
 		return c.tr.Delete(ctx, path)
 	}
 	want := c.markerBytes(inv)
-	have, err := c.tr.Get(ctx, path)
+	have, err := c.tr.GetLimited(ctx, path, maxJoinFile)
 	if err == nil && bytes.Equal(have, want) {
 		return nil
+	}
+	if errors.Is(err, transport.ErrTooLarge) {
+		err = nil // another file, which is replaced
 	}
 	if err != nil && !errors.Is(err, transport.ErrNotExist) {
 		return err
@@ -158,8 +177,8 @@ func (c *Club) syncInviteMarkers(ctx context.Context) error {
 // checkInviteMarker is the joining device's check of an invite code against
 // the markers in the club's storage.
 func checkInviteMarker(ctx context.Context, tr transport.Transport, g *acl.Genesis, id, secret []byte, now time.Time) error {
-	raw, err := tr.Get(ctx, layout.InvitePath(InviteMarker(InviteVersion, id, secret)))
-	if errors.Is(err, transport.ErrNotExist) {
+	raw, err := tr.GetLimited(ctx, layout.InvitePath(InviteMarker(InviteVersion, id, secret)), maxJoinFile)
+	if errors.Is(err, transport.ErrNotExist) || errors.Is(err, transport.ErrTooLarge) {
 		return ErrInviteUnknown
 	}
 	if err != nil {
@@ -195,9 +214,10 @@ func encodeRejection(r joinRejection) ([]byte, error) { return json.MarshalInden
 // Callers hold c.mu.
 func (c *Club) writeRejection(ctx context.Context, deviceID string) error {
 	// The request is read leniently: a malformed request is rejected too,
-	// and its device learns about it if it can be matched at all.
-	reqRaw, err := c.tr.Get(ctx, layout.RequestPath(deviceID))
-	if errors.Is(err, transport.ErrNotExist) {
+	// and its device learns about it if it can be matched at all. One that is
+	// too large cannot: its invite id is not read.
+	reqRaw, err := c.tr.GetLimited(ctx, layout.RequestPath(deviceID), maxRequestFile)
+	if errors.Is(err, transport.ErrNotExist) || errors.Is(err, transport.ErrTooLarge) {
 		return nil
 	}
 	if err != nil {
@@ -205,6 +225,10 @@ func (c *Club) writeRejection(ctx context.Context, deviceID string) error {
 	}
 	var req joinRequest
 	_ = json.Unmarshal(reqRaw, &req)
+	if len(req.InviteID) > maxInviteID {
+		// No invite has it, and the notice could be too large to be read.
+		req.InviteID = ""
+	}
 	raw, err := encodeRejection(joinRejection{
 		Type: rejectionType, ClubID: c.genesis.ClubID, DeviceID: deviceID, InviteID: req.InviteID, By: c.dev.ID,
 	})
@@ -240,15 +264,15 @@ func (c *Club) rejected(ctx context.Context, head *acl.Version) (bool, error) {
 		return false, nil
 	}
 	path := layout.RejectionPath(c.dev.ID)
-	raw, err := c.tr.Get(ctx, path)
-	if errors.Is(err, transport.ErrNotExist) {
+	raw, err := c.tr.GetLimited(ctx, path, maxJoinFile)
+	if errors.Is(err, transport.ErrNotExist) || errors.Is(err, transport.ErrTooLarge) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	sig, err := c.tr.Get(ctx, layout.SigPath(path))
-	if errors.Is(err, transport.ErrNotExist) {
+	sig, err := c.tr.GetLimited(ctx, layout.SigPath(path), acl.MaxSigFile)
+	if errors.Is(err, transport.ErrNotExist) || errors.Is(err, transport.ErrTooLarge) {
 		return false, nil
 	}
 	if err != nil {

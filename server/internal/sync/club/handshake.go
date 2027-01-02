@@ -242,7 +242,7 @@ func (c *Club) advance(ctx context.Context, p *pin, r *JoinRequest) error {
 	}
 	want := c.handBytes(challengeType, p.deviceID, p.hash, p.challenge)
 	path := layout.ChallengePath(p.deviceID)
-	have, err := c.tr.Get(ctx, path)
+	have, err := c.tr.GetLimited(ctx, path, maxJoinFile)
 	switch {
 	case errors.Is(err, transport.ErrNotExist):
 		// First write, or republishing a challenge the sync program lost.
@@ -250,22 +250,23 @@ func (c *Club) advance(ctx context.Context, p *pin, r *JoinRequest) error {
 			return fmt.Errorf("club: write challenge: %w", err)
 		}
 		return nil
-	case err != nil:
+	case err != nil && !errors.Is(err, transport.ErrTooLarge):
 		return err
-	case !bytes.Equal(have, want):
+	case !bytes.Equal(have, want): // have is nil if the file is too large
 		// Never overwritten: someone else wrote this file.
 		r.Err = ErrForeignFile
 		return c.failPin(ctx, p, pinForeignChallenge)
 	}
 	if p.reveal == nil {
-		raw, err := c.tr.Get(ctx, layout.RevealPath(p.deviceID))
+		raw, err := c.tr.GetLimited(ctx, layout.RevealPath(p.deviceID), maxJoinFile)
 		if errors.Is(err, transport.ErrNotExist) {
 			return nil
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, transport.ErrTooLarge) {
 			return err
 		}
-		if incomplete(raw) {
+		// One that is too large is no part of a reveal, but a foreign file.
+		if err == nil && incomplete(raw) {
 			return nil
 		}
 		nN, ok := c.readHandFile(raw, revealType, p.deviceID, p.hash)
@@ -312,13 +313,13 @@ func (c *Club) tidyPins(ctx context.Context, present map[string]bool) error {
 		}
 		if !present[p.deviceID] {
 			path := layout.ChallengePath(p.deviceID)
-			have, err := c.tr.Get(ctx, path)
+			have, err := c.tr.GetLimited(ctx, path, maxJoinFile)
 			switch {
 			case err == nil && bytes.Equal(have, c.handBytes(challengeType, p.deviceID, p.hash, p.challenge)):
 				if err := c.tr.Delete(ctx, path); err != nil {
 					return err
 				}
-			case err != nil && !errors.Is(err, transport.ErrNotExist):
+			case err != nil && !errors.Is(err, transport.ErrNotExist) && !errors.Is(err, transport.ErrTooLarge):
 				return err
 			}
 		}
@@ -388,16 +389,17 @@ func (c *Club) joinProgress(ctx context.Context) error {
 		return nil
 	}
 	path := layout.ChallengePath(c.dev.ID)
-	have, err := c.tr.Get(ctx, path)
+	have, err := c.tr.GetLimited(ctx, path, maxJoinFile)
 	switch {
 	case errors.Is(err, transport.ErrNotExist):
 		if s.challenge == nil {
 			return nil
 		}
-	case err != nil:
+	case err != nil && !errors.Is(err, transport.ErrTooLarge):
 		return err
 	case s.challenge == nil:
-		if incomplete(have) {
+		// One that is too large is no part of a challenge, but a foreign file.
+		if err == nil && incomplete(have) {
 			return nil
 		}
 		if _, ok := c.readHandFile(have, challengeType, c.dev.ID, hash); !ok {
@@ -421,15 +423,15 @@ func (c *Club) joinProgress(ctx context.Context) error {
 	// overwritten.
 	want := c.handBytes(revealType, c.dev.ID, hash, s.nonce)
 	rpath := layout.RevealPath(c.dev.ID)
-	cur, err := c.tr.Get(ctx, rpath)
+	cur, err := c.tr.GetLimited(ctx, rpath, maxJoinFile)
 	switch {
 	case errors.Is(err, transport.ErrNotExist):
 		if err := c.tr.Create(ctx, rpath, want); err != nil && !errors.Is(err, transport.ErrExists) {
 			return fmt.Errorf("club: write reveal: %w", err)
 		}
-	case err != nil:
+	case err != nil && !errors.Is(err, transport.ErrTooLarge):
 		return err
-	case !bytes.Equal(cur, want):
+	case !bytes.Equal(cur, want): // cur is nil if the file is too large
 		c.joinWarning = true
 		return nil
 	}
