@@ -67,6 +67,14 @@ func (e *Engine) recallVerdict(ctx context.Context, chain []*acl.Version, hash s
 	return out, rows.Err()
 }
 
+// knownLacking reports whether the snapshot with the given complete-file hash is stored as
+// one that lacks changes. Its file proves nothing about another one: it would refute an
+// honest one, and prove one that lacks the same.
+func (e *Engine) knownLacking(ctx context.Context, chain []*acl.Version, hash string) (bool, error) {
+	known, err := e.recallVerdict(ctx, chain, hash)
+	return err == nil && known != nil && known.verdict == snapLacking, err
+}
+
 // completeSnapshots returns the hashes of the snapshots of scope s that are stored as
 // complete under chain, by path.
 func (e *Engine) completeSnapshots(ctx context.Context, chain []*acl.Version, s db.Scope) (map[string]string, error) {
@@ -101,18 +109,33 @@ func (e *Engine) storeVerdict(ctx context.Context, head *acl.Version, s db.Scope
 	if c.verdict == snapOpen {
 		return nil
 	}
-	return e.inTx(ctx, func(tx *sql.Tx) error { return putVerdict(ctx, tx, head, s, b.path, b.hash, c) })
+	if c.verdict == snapLacking {
+		e.proofs = nil // b may have been S0 of one (replayFromOwnBase)
+	}
+	return e.inTx(ctx, func(tx *sql.Tx) error { return putVerdict(ctx, tx, head.Hash(), s, b.path, b.hash, c) })
+}
+
+// rememberLacking stores in the transaction tx that loads the base b that it lacks changes.
+// checkComplete does not store that while a file below b cannot be read. But then it is
+// known only until the next start of the app, and b must never prove anything
+// (replayFromOwnBase).
+func (e *Engine) rememberLacking(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) error {
+	if b.completion == nil || b.completion.found.verdict != snapLacking {
+		return nil
+	}
+	e.proofs = nil
+	return putVerdict(ctx, tx, b.head, s, b.path, b.hash, b.completion.found)
 }
 
 // rememberComplete stores in tx that the snapshot with path and hash, which this device
 // writes under head from a state that is complete (ADR 0015, section 6), is complete
 // itself, also if an old segment file is gone.
 func rememberComplete(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.Scope, path, hash string) error {
-	return putVerdict(ctx, tx, head, s, path, hash, &completeness{verdict: snapComplete})
+	return putVerdict(ctx, tx, head.Hash(), s, path, hash, &completeness{verdict: snapComplete})
 }
 
-func putVerdict(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.Scope, path, hash string, c *completeness) error {
-	if ok, err := onHead(ctx, tx, head.Hash()); err != nil || !ok {
+func putVerdict(ctx context.Context, tx *sql.Tx, head string, s db.Scope, path, hash string, c *completeness) error {
+	if ok, err := onHead(ctx, tx, head); err != nil || !ok {
 		return err
 	}
 	verdict, stored := "complete", []storedSegment{}
@@ -129,6 +152,6 @@ func putVerdict(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.Scope, 
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO sync_snapshot_verdicts (hash, acl_head, scope, path, verdict, gap, segments) VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (hash, acl_head) DO UPDATE SET verdict = excluded.verdict, gap = excluded.gap, segments = excluded.segments`,
-		hash, head.Hash(), s, path, verdict, c.gap, string(segments))
+		hash, head, s, path, verdict, c.gap, string(segments))
 	return err
 }

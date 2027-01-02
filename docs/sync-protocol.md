@@ -2816,7 +2816,11 @@ prevents duplicates whenever it can see them.
     not start, and the security warning names both files and both authors, as either may be
     wrong.
   - A snapshot that is known to lack the changes of a segment that cannot be read now is
-    not used, neither as a base nor as S0. As a base the scope waits for the file.
+    not used, neither as a base nor as S0. As a base the scope waits for the file. An S0 is
+    passed over if the file is gone. If it is there and only cannot be read now, the scope
+    waits as well: without the comparison it might start from made-up values.
+  - In a proof (above), S0 is compared as its file is. So one that is known to lack changes
+    is none, also if it is the base of the device itself.
 
   **Limits.** If a segment below S0 is missing, S0 may lack something that the base holds.
   Then the scope does not start, also if the author of S0 wrote a newer one. The other way

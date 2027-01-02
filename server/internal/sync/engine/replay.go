@@ -30,7 +30,8 @@ const (
 	// or cannot yet pass verification (§13.2), or the stream does not end at
 	// the hash C names for it (also when S0 and C name the same position of
 	// a stream with different hashes). So it is if C is known to lack the
-	// changes of a segment that is gone (complete).
+	// changes of a segment that is gone (complete), or S0 those of one that
+	// cannot be read now.
 	ReplaySegmentInvalid
 	// ReplayDifferent: the replay yields another state than C.
 	ReplayDifferent
@@ -165,7 +166,13 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 		if s0 != nil && older {
 			if done, err := e.complete(ctx, chain, s, s0); err != nil {
 				return failed, err
-			} else if done.gone != nil {
+			} else if done.gone != nil && !done.gone.unread {
+				s0 = nil
+			}
+		} else if s0 != nil {
+			if lacks, err := e.knownLacking(ctx, chain, s0.hash); err != nil {
+				return failed, err
+			} else if lacks {
 				s0 = nil
 			}
 		}
@@ -177,6 +184,19 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 	res := ReplayResult{Base: s0.path, BaseAuthor: s0.hdr.DeviceID, FloorConflicts: conflicts, ownBase: own, assumed: assumed{}, rests: s0.rests}
 	if own {
 		res.assumed = s0.assumed
+	}
+	var start *completion
+	if older {
+		// Checked when it was chosen. A file that cannot be read now is no reason to go on
+		// with another S0, or without one: c may be made up.
+		if start, err = e.complete(ctx, chain, s, s0); err != nil {
+			return failed, err
+		}
+		if start.gone != nil {
+			res.Device, res.Seq = start.gone.ref.device, start.gone.ref.seq
+			res.Verdict = ReplaySegmentInvalid
+			return res, nil
+		}
 	}
 	var changes []replica.Change
 	for _, d := range slices.Sorted(maps.Keys(c.hdr.Streams)) {
@@ -230,13 +250,9 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 	res.Device, res.Seq = "", 0
 	base, follows := s0.state, true
 	if older {
-		from, err := e.complete(ctx, chain, s, s0) // checked when it was chosen
-		if err != nil {
-			return failed, err
-		}
 		// If S0 is complete and c is what follows from it, c is complete as well. Otherwise
 		// it is checked too.
-		base, follows = from.state, from.found.verdict == snapComplete
+		base, follows = start.state, start.found.verdict == snapComplete
 	}
 	var diff *replica.Difference
 	if follows {
@@ -250,7 +266,7 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 			return failed, err
 		}
 		if to.gone != nil {
-			res.Device, res.Seq = to.gone.device, to.gone.seq
+			res.Device, res.Seq = to.gone.ref.device, to.gone.ref.seq
 			res.Verdict = ReplaySegmentInvalid
 			return res, nil
 		}
@@ -269,8 +285,28 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 		res.Verdict, res.Diff = ReplayDifferent, diff
 		return res, nil
 	}
-	res.Verdict, res.complete = ReplayEqual, older && follows && c.completion == nil
+	res.Verdict = ReplayEqual
+	if older && follows && c.completion == nil {
+		if res.complete, err = e.allLeadToCutoff(ctx, chain[len(chain)-1], s, c.hdr.Streams); err != nil {
+			return failed, err
+		}
+	}
 	return res, nil
+}
+
+// allLeadToCutoff reports whether the position of every removed device in hdr is known to
+// lead to its cutoff (leadsToCutoff). Otherwise a snapshot is not complete, also if it
+// follows from one that is: the real stream may hold what it lacks (ADR 0015, section 1).
+func (e *Engine) allLeadToCutoff(ctx context.Context, head *acl.Version, s db.Scope, hdr map[string]segment.Frontier) (bool, error) {
+	for _, d := range slices.Sorted(maps.Keys(hdr)) {
+		if hdr[d].Seq == 0 {
+			continue
+		}
+		if leads, _, err := e.leadsToCutoff(ctx, head, s, segmentRef{d, s, hdr[d].Seq, frontierHash(hdr[d])}); err != nil || !leads {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // replayBase returns S0 for c: the oldest snapshot of s other than c that
@@ -288,8 +324,11 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 // and the caller reports them with a security warning (replayAccepts). With proof
 // set, S0 must provably cover no void segment. Nor is S0 one that is known to lack the
 // changes of a segment that is gone since (complete); that, too, is as if its file were gone.
-// The base of a marked scope is never S0: a
-// replay from it says nothing for or against c (ADR 0014, section 5).
+// If that segment is there and only cannot be read now, S0 is returned all the same, and its
+// completion says so: replayFrom then has no result. Without older, where S0 is compared as
+// its file is, none that is known to lack changes is taken (knownLacking).
+// The base of a marked scope is never S0: a replay from it says nothing for or against c
+// (ADR 0014, section 5).
 func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool, floors map[string]checkpoint.Floor, proof bool) (*base, []FloorConflict, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
@@ -334,9 +373,13 @@ func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scop
 			if err != nil {
 				return nil, conflicts, err
 			}
-			if done.gone != nil {
+			if done.gone != nil && !done.gone.unread {
 				continue
 			}
+		} else if lacks, err := e.knownLacking(ctx, chain, b.hash); err != nil {
+			return nil, conflicts, err
+		} else if lacks {
+			continue
 		}
 		return b, conflicts, nil
 	}

@@ -54,8 +54,9 @@ type completeness struct {
 	// at is the index in the chain of the ACL version a stored result was found under.
 	at int
 	// blocked is a missing file without which nobody can tell whether the stream of a
-	// removed device that changed counts (leadsToCutoff): the snapshot is not used then.
-	blocked *segmentRef
+	// removed device that changed counts (leadsToCutoff): the snapshot is not used then. It
+	// points to the one of openCheck.waits, which fileArrived keeps up to date.
+	blocked *snapWait
 }
 
 // final reports whether a later check can find nothing else.
@@ -137,8 +138,9 @@ func (e *Engine) checkComplete(ctx context.Context, chain []*acl.Version, s db.S
 			return known, e.storeVerdict(ctx, head, s, b, known)
 		}
 		if stands && known.verdict == snapLacking {
-			known.blocked = &wait.ref
-			e.keepOpen(b.hash, openCheck{head: head.Hash(), found: known, waits: []snapWait{*wait}})
+			waits := []snapWait{*wait}
+			known.blocked = &waits[0]
+			e.keepOpen(b.hash, openCheck{head: head.Hash(), found: known, waits: waits})
 			return known, nil
 		}
 	}
@@ -157,7 +159,9 @@ func (e *Engine) checkComplete(ctx context.Context, chain []*acl.Version, s db.S
 			found.verdict, found.gap = snapLacking, true
 			found.changed = append(found.changed, r)
 			if at, ok := run.untied[r.device]; ok {
-				found.blocked = &at
+				if i := slices.IndexFunc(found.waits, func(w snapWait) bool { return w.ref == at }); i >= 0 {
+					found.blocked = &found.waits[i]
+				}
 			}
 		}
 	}
@@ -228,15 +232,19 @@ func claimsNothing(h *segment.SnapshotHeader) bool {
 }
 
 // countingSegment reads the segment r, which was found to count before. It returns nil if
-// it is gone, cannot be read (unread) or cannot be judged now.
+// it is gone or does not count, or if its file is there and cannot be read or judged now
+// (unread).
 func (e *Engine) countingSegment(ctx context.Context, chain []*acl.Version, s db.Scope, r segmentRef) (c *checked, unread bool, err error) {
 	raw, unread, err := e.coveredSegment(ctx, r)
 	if err != nil || raw == nil {
 		return nil, unread, err
 	}
 	prev, _ := prevOf(raw)
-	if c, err = e.verify(ctx, chain, r.device, s, r.seq, prev, raw); err != nil || c.verdict != accept {
+	if c, err = e.verify(ctx, chain, r.device, s, r.seq, prev, raw); err != nil {
 		return nil, false, err
+	}
+	if c.verdict != accept {
+		return nil, c.verdict == wait, nil
 	}
 	return c, false, nil
 }
@@ -245,8 +253,8 @@ func (e *Engine) countingSegment(ctx context.Context, chain []*acl.Version, s db
 // snapshot that lacks changes its own with these, and the segments they come from. If one
 // of them is gone, cannot be read or does not count now, it returns that one and no state,
 // and the snapshot must not be used. So it is without a file that leads from a removed
-// device's stream to its cutoff.
-func (e *Engine) completedState(ctx context.Context, chain []*acl.Version, s db.Scope, b *base, c *completeness) (*replica.Snapshot, []*checked, *segmentRef, error) {
+// device's stream to its cutoff. unread tells a file that is there from one that is gone.
+func (e *Engine) completedState(ctx context.Context, chain []*acl.Version, s db.Scope, b *base, c *completeness) (*replica.Snapshot, []*checked, *snapWait, error) {
 	if c.verdict != snapLacking {
 		return b.state, nil, nil, nil
 	}
@@ -255,12 +263,12 @@ func (e *Engine) completedState(ctx context.Context, chain []*acl.Version, s db.
 	}
 	var added []*checked
 	for _, r := range c.changed {
-		seg, _, err := e.countingSegment(ctx, chain, s, r)
+		seg, unread, err := e.countingSegment(ctx, chain, s, r)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		if seg == nil {
-			return nil, nil, &r, nil
+			return nil, nil, &snapWait{kind: waitFile, ref: r, unread: unread}, nil
 		}
 		added = append(added, seg)
 	}
@@ -821,6 +829,7 @@ func (e *Engine) fileArrived(ctx context.Context, w *snapWait) (bool, error) {
 		files, err := e.list(ctx, path)
 		if err != nil {
 			if unreadable(ctx, err) {
+				w.unread = true
 				return false, nil
 			}
 			return false, err
@@ -831,6 +840,7 @@ func (e *Engine) fileArrived(ctx context.Context, w *snapWait) (bool, error) {
 			}
 		}
 		if stamp == "" || stamp == w.stamp {
+			w.unread = false
 			return false, nil
 		}
 	}
@@ -838,6 +848,7 @@ func (e *Engine) fileArrived(ctx context.Context, w *snapWait) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	w.unread = unread
 	if !unread {
 		w.stamp = stamp
 	}

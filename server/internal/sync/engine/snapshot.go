@@ -143,7 +143,8 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *check
 // back behind its floors or the streams this device verified (rebuildNeed,
 // bridge). It reads the folder and the local database and writes neither, but
 // for the void and invalid segments it finds below the own base
-// (rememberBaseFinds) and the type of a pinned snapshot it reads (notePinnedType). If a
+// (rememberBaseFinds), the type of a pinned snapshot it reads (notePinnedType) and what it
+// finds out about the snapshots it checks against their own segments (checkComplete). If a
 // file cannot be read now (unreadable), it returns the start with the error if that
 // carries a security warning found until then.
 func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rebuild *acl.Version) (*base, *ScopeStart, error) {
@@ -370,9 +371,9 @@ func (e *Engine) closeGap(ctx context.Context, tx *sql.Tx, head *acl.Version, s 
 }
 
 // loadBase applies a verified snapshot in tx, with the changes it was found to
-// lack (addMissing), and records the stream positions it covers. This device's
-// own stream is skipped: its position is the next seq to write, and its own ops
-// are re-applied from history.
+// lack (addMissing, rememberLacking), and records the stream positions it covers.
+// This device's own stream is skipped: its position is the next seq to write, and
+// its own ops are re-applied from history.
 func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) error {
 	a := replica.NewApplier(ctx, tx)
 	if err := a.Load(s, b.state); err != nil {
@@ -432,7 +433,10 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 	if err := a.Finish(); err != nil {
 		return err
 	}
-	return e.addMissing(ctx, tx, s, b)
+	if err := e.addMissing(ctx, tx, s, b); err != nil {
+		return err
+	}
+	return e.rememberLacking(ctx, tx, s, b)
 }
 
 // findSnapshot returns the verified snapshot to start a scope from, or nil,

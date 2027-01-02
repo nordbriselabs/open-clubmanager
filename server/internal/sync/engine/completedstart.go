@@ -24,8 +24,9 @@ type completion struct {
 	// added are the segments with the changes the snapshot lacks.
 	added []*checked
 	// gone is a segment that is needed for them and cannot be used now. The snapshot is
-	// used nowhere then.
-	gone *segmentRef
+	// used nowhere then. If its file is there and only cannot be read now (unread), nobody
+	// may go on as if the snapshot were not there.
+	gone *snapWait
 }
 
 // complete checks b against its own segments, once for each time b was read, and returns

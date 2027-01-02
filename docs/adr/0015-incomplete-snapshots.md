@@ -198,8 +198,8 @@ lacks and whose segment is gone.
 The same rule serves a start without an entry if **all** candidates are open. Replaced ones
 are left out as a start. The oldest of the rest is checked against the older ones it covers, as
 above, and compared with every valid snapshot that covers it. If one differs, the scope stays
-incomplete and the files are named. Otherwise it starts from the oldest, with the notice. Two snapshots of which neither covers the other cannot be compared;
-then only the notice remains.
+incomplete and the files are named. Otherwise it starts from the oldest, with the notice. Two
+snapshots of which neither covers the other cannot be compared; then only the notice remains.
 
 A **pinned** snapshot that is open is compared with the later ones in the same way, as it may
 have been named by an old app version. If one differs, the scope stays incomplete. No other
@@ -210,11 +210,20 @@ updated admin device helps, as it names a better one (section 5).
 completed pinned snapshot or replacement, the notice, and the warning that names both. A rebuild
 with an entry loads its base in the same way, as it makes the same comparison. An S0 or a base
 that lacks the changes of a segment that is gone is not used (section 1); an S0 is passed over
-then, as if its own file were gone. **Not built yet:** the rules for a replaced S0 and for an
-open snapshot against older and later ones, going on after a refused candidate, and the completed
-state in the proof after a fork (section 8): a snapshot of the lost branch that lacks a change
-stays refused, as a start or rebuild without an entry would load it without the change. Until then an
-S0 that is open and differs counts as a contradiction, which starts nothing.
+then, as if its own file were gone. If the file of that segment is there and only cannot be read
+now, the scope waits. In the proof after a fork (section 8), which still compares the files as they
+are, no snapshot that is known to lack changes is an S0, also if the device started from it.
+**Not built yet:**
+
+- the rules for a replaced S0 and for an open snapshot against older and later ones. Until then an
+  S0 that is open and differs counts as a contradiction, which starts nothing;
+- the names of the missing files in the notice of such a contradiction;
+- the notice that stays until the verdict is found (section 2): the sync that starts the scope
+  reports it once;
+- going on after a refused candidate;
+- the completed state in the proof after a fork (section 8): a snapshot of the lost branch that
+  lacks a change stays refused, as a start or rebuild without an entry would load it without the
+  change.
 
 **What the exception for a replaced S0 costs.** It hides no loss of anything S0 holds, as the
 snapshot that is used is itself checked against S0, and not only the one that replaced it. It can
@@ -238,10 +247,10 @@ The own base needs this too: section 6 may have added a change to the state that
 file of the base, and whose segment is gone since. An open base other than the own one is also
 not used if a snapshot contradicts it (section 3).
 
-Among the open ones the order of candidates stays as it is. In particular the own base stays the last resort where
-it covers a void segment (§15.1; ADR 0010, section 4). A base that is complete, or completed
-without a gap, needs no check of the clocks: it holds every change up to its frontiers that
-counts.
+Among the open ones the order of candidates stays as it is. In particular the own base stays the
+last resort where it covers a void segment (§15.1; ADR 0010, section 4). A base that is complete,
+or completed without a gap, needs no check of the clocks: it holds every change up to its
+frontiers that counts.
 
 ### 5. Approval
 
@@ -275,9 +284,9 @@ part in the check.
 **The same comparison as on the new device.** Before the device names a snapshot, also a complete
 or an own one, it makes the comparison of section 3 with the oldest snapshots in the folder, as
 the new device will: without remembered verdicts, as that one has none. If that would stop it,
-the approval fails before anything is written. **Limit:** if somebody deletes a segment that X lacks and a good snapshot holds, X
-becomes open and contradicts the good one. Unless X is replaced, nobody can be admitted until the
-file is back or the author of X is removed.
+the approval fails before anything is written. **Limit:** if somebody deletes a segment that X
+lacks and a good snapshot holds, X becomes open and contradicts the good one. Unless X is replaced,
+nobody can be admitted until the file is back or the author of X is removed.
 
 ### 6. Devices that already lack changes
 

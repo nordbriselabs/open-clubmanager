@@ -49,7 +49,10 @@ func (n *node) completed(b *base, c *completeness) (*replica.Snapshot, *segmentR
 	if gone == nil && len(added) != len(c.changed) {
 		n.t.Errorf("%d segments added, want %d", len(added), len(c.changed))
 	}
-	return st, gone
+	if gone == nil {
+		return st, nil
+	}
+	return st, &gone.ref
 }
 
 // wantCheck checks b on n and compares the verdict and the seqs of the segments that

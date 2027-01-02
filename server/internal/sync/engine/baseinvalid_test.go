@@ -54,6 +54,7 @@ func lateBelow(t *testing.T, below string) (c *voidClub, e, x *node, from string
 	e.neverFills() // it would read the files below its base
 	e.believesComplete(from)
 	e.sync()
+	e.exec(`DELETE FROM sync_snapshot_verdicts`) // a rebuild checks the base like any other
 	c.write("vc")
 	e.sync()
 	n := len(c.hashes)
@@ -485,7 +486,14 @@ func TestBaseInvalidRebuild(t *testing.T) {
 				if !slices.Contains(rep.Rebuilt, core) || e.has(bad) || len(rep.Incomplete) != 0 || e.coreBase() != from {
 					t.Fatalf("rebuilt %v, incomplete %v, starts %+v", rep.Rebuilt, rep.Incomplete, rep.Starts)
 				}
-				c.want(e, 5, "4-4 no_write", 1, 5)
+				// By the checkpoint the base is completed. While nothing is known about the
+				// missing segment 2, what counts above it is added (ADR 0015, sections 1
+				// and 6, "Above a gap"); once it is known as invalid, the stream ends there.
+				members := []int{1, 5}
+				if name != "not pinned" && !found {
+					members = []int{1, 3, 5}
+				}
+				c.want(e, 5, "4-4 no_write", members...)
 				if got := c.baseInvalids(e); got != want {
 					t.Errorf("recorded %q after the rebuild, want %q", got, want)
 				}
@@ -496,7 +504,7 @@ func TestBaseInvalidRebuild(t *testing.T) {
 				if rep := e.sync(); len(rep.Incomplete) != 0 {
 					t.Errorf("incomplete %v", rep.Incomplete)
 				}
-				c.want(e, 6, "4-4 no_write", 1, 5, 6)
+				c.want(e, 6, "4-4 no_write", append(members, 6)...)
 			})
 		}
 	}
@@ -531,7 +539,13 @@ func TestBaseVoidAboveOtherRebuild(t *testing.T) {
 				if !slices.Contains(rep.Rebuilt, core) || e.has(bad) || len(rep.Incomplete) != 0 || e.coreBase() != from {
 					t.Fatalf("rebuilt %v, incomplete %v, starts %+v", rep.Rebuilt, rep.Incomplete, rep.Starts)
 				}
-				c.want(e, 6, "3-3 no_write,5-5 no_write", 1, 6)
+				// As in TestBaseInvalidRebuild: segment 2 of "lvc" is not invalid, so what
+				// counts above it is added.
+				members := []int{1, 6}
+				if pinned && below == "lvc" {
+					members = []int{1, 4, 6}
+				}
+				c.want(e, 6, "3-3 no_write,5-5 no_write", members...)
 				if got := c.proveOver(e); got != snapUnchecked {
 					t.Errorf("after the rebuild: issue %d, want unchecked", got)
 				}
