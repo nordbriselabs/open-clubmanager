@@ -3046,6 +3046,7 @@ components:
         linkedInventoryItemId:
           type: ['string', 'null']
           description: Inventory item the task is about.
+      additionalProperties: false
     PrintTemplate:
       type: object
       description: >-
