@@ -436,7 +436,7 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 		return nil, err
 	}
 	for _, c := range cands {
-		raw, err := e.Tr.Get(ctx, c.path)
+		raw, err := e.get(ctx, c.path)
 		if errors.Is(err, transport.ErrNotExist) {
 			continue
 		}

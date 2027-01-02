@@ -234,7 +234,7 @@ func (e *Engine) coversInvalid(ctx context.Context, h *segment.SnapshotHeader, h
 // baseHeader returns the header of the snapshot at path with the given
 // complete-file hash, or nil if that file cannot be read now.
 func (e *Engine) baseHeader(ctx context.Context, path, hash string) (*segment.SnapshotHeader, error) {
-	raw, err := e.Tr.Get(ctx, path)
+	raw, err := e.get(ctx, path)
 	if err != nil && !errors.Is(err, transport.ErrNotExist) {
 		return nil, ctx.Err()
 	}

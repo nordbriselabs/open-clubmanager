@@ -613,11 +613,11 @@ type pathCounter struct {
 	reads int
 }
 
-func (t *pathCounter) Get(ctx context.Context, path string) ([]byte, error) {
+func (t *pathCounter) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
 	if path == t.path {
 		t.reads++
 	}
-	return t.Transport.Get(ctx, path)
+	return t.Transport.GetLimited(ctx, path, limit)
 }
 
 // The file of the base is read only for a find that is not recorded yet.

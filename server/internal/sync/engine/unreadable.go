@@ -17,17 +17,24 @@ type readError struct{ error }
 
 func (e readError) Unwrap() error { return e.error }
 
-// get is Transport.Get with its errors marked, but for transport.ErrNotExist.
+// oversized is what get returns for a file larger than any segment or snapshot. It is
+// neither, and no honest device names its hash, so every check takes it for a damaged file.
+const oversized = "file larger than a segment or snapshot can be"
+
+// get reads a segment or snapshot with its errors marked, but for transport.ErrNotExist.
+// Anybody who may write to the folder can put a file of any size there. One larger than
+// segment.MaxFile is not read in full, and is no error, which could end the sync: it
+// counts as damaged (oversized).
 func (e *Engine) get(ctx context.Context, path string) ([]byte, error) {
-	raw, err := e.Tr.Get(ctx, path)
-	if err != nil && !errors.Is(err, transport.ErrNotExist) {
-		err = readError{err}
+	raw, err := e.getLimited(ctx, path)
+	if errors.Is(err, transport.ErrTooLarge) {
+		return []byte(oversized), nil
 	}
 	return raw, err
 }
 
-// getLimited is get for a file no larger than a segment or a snapshot can be. A larger one
-// is not read in full: transport.ErrTooLarge, which is not marked either.
+// getLimited is get for callers that tell a file that is too large from a damaged one: it
+// returns transport.ErrTooLarge, which is not marked either.
 func (e *Engine) getLimited(ctx context.Context, path string) ([]byte, error) {
 	raw, err := e.Tr.GetLimited(ctx, path, segment.MaxFile)
 	if err != nil && !errors.Is(err, transport.ErrNotExist) && !errors.Is(err, transport.ErrTooLarge) {

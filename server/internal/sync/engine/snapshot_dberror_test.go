@@ -34,11 +34,11 @@ type brokenDB struct {
 	works, fails *sql.DB
 }
 
-func (t *brokenDB) Get(ctx context.Context, path string) ([]byte, error) {
+func (t *brokenDB) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
 	if path == t.path {
 		t.eng.DB = t.fails
 	}
-	return t.Transport.Get(ctx, path)
+	return t.Transport.GetLimited(ctx, path, limit)
 }
 
 func (t *brokenDB) List(ctx context.Context, prefix string) ([]transport.FileInfo, error) {

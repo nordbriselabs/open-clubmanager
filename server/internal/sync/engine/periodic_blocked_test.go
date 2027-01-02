@@ -266,10 +266,17 @@ func TestPeriodicSnapshotStillStopped(t *testing.T) {
 	})
 	t.Run("file not readable", func(t *testing.T) {
 		s, x, _ := onlyThere(t)
-		s.a.tr = &getFails{Transport: s.mem, fail: layout.SegmentPath(x.dev.ID, core, 1)}
-		s.a.eng = New(s.a.conn, s.a.club, s.a.tr)
-		if n := due(s); n != 0 {
-			t.Errorf("%d snapshots", n)
+		s.a.sync()
+		if ok, err := s.a.heldByLostBranch(x.dev.ID); err != nil || !ok {
+			t.Fatalf("with the file as it is: %v, %v", ok, err)
+		}
+		// Readable when the stream was pulled, and no more when the snapshot is due.
+		s.a.eng.Tr = &getFails{Transport: s.mem, fail: layout.SegmentPath(x.dev.ID, core, 1)}
+		if ok, err := s.a.heldByLostBranch(x.dev.ID); err != nil || ok {
+			t.Errorf("passed over: %v, %v", ok, err)
+		}
+		if stop, err := s.a.eng.streamsStop(ctx, s.a.club.Chain(), core); err != nil || !stop {
+			t.Errorf("the snapshot is not stopped: %v, %v", stop, err)
 		}
 	})
 	t.Run("not signed by the device", func(t *testing.T) {

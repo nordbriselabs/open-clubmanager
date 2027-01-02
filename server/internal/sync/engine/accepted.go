@@ -222,7 +222,7 @@ func (e *Engine) fillRests(ctx context.Context, chain []*acl.Version) error {
 	rows.Close()
 	for s, own := range bases {
 		version := uint64(0)
-		_, err := e.Tr.Get(ctx, own.path)
+		_, err := e.get(ctx, own.path)
 		if errors.Is(err, transport.ErrNotExist) {
 			if isFirstSnapshot(chain, own.path) {
 				version = 1

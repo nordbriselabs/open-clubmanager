@@ -401,7 +401,7 @@ func (e *Engine) newMarks(ctx context.Context, s db.Scope, marks map[markRef]boo
 // lost versions known. It returns nil for a file that vanished.
 func (e *Engine) seeSnapshot(ctx context.Context, chain []*acl.Version, c snapshotFile) (*snapSeen, error) {
 	head := chain[len(chain)-1]
-	raw, err := e.Tr.Get(ctx, c.path)
+	raw, err := e.get(ctx, c.path)
 	if errors.Is(err, transport.ErrNotExist) {
 		return nil, nil
 	}
@@ -647,7 +647,7 @@ func (e *Engine) wroteSame(ctx context.Context, chain []*acl.Version, s db.Scope
 		if c.en.DeviceID != e.self() || e.superseded(c.en, floor) {
 			continue
 		}
-		raw, err := e.Tr.Get(ctx, c.path)
+		raw, err := e.get(ctx, c.path)
 		if errors.Is(err, transport.ErrNotExist) {
 			continue
 		}

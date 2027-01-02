@@ -18,6 +18,9 @@ type Candidate struct {
 	Path string
 	Raw  []byte
 	Sig  []byte
+	// TooLarge is set instead of Raw for a file larger than MaxFile. Like a damaged
+	// one it is rejected.
+	TooLarge bool
 }
 
 // Rejection explains why a candidate is not part of the accepted chain.
@@ -165,6 +168,10 @@ func buildTree(g *Genesis, cands []Candidate) (*node, map[[32]byte]*node, []Reje
 		e, ok := layout.Parse(c.Path)
 		if !ok || e.Kind != layout.KindACL {
 			rejected = append(rejected, Rejection{Path: c.Path, Err: fmt.Errorf("%w: file name", ErrMalformed)})
+			continue
+		}
+		if c.TooLarge {
+			rejected = append(rejected, Rejection{Path: c.Path, Err: ErrTooLarge})
 			continue
 		}
 		sum := sha256.Sum256(c.Raw)

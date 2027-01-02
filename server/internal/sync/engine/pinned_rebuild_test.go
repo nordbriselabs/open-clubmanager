@@ -183,17 +183,17 @@ func TestPinnedRebuildReplacement(t *testing.T) {
 	})
 }
 
-// failGet is a transport whose Get of path fails with a read error.
+// failGet is a transport whose GetLimited of path fails with a read error.
 type failGet struct {
 	transport.Transport
 	path string
 }
 
-func (f failGet) Get(ctx context.Context, path string) ([]byte, error) {
+func (f failGet) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
 	if path == f.path {
 		return nil, errors.New("read error")
 	}
-	return f.Transport.Get(ctx, path)
+	return f.Transport.GetLimited(ctx, path, limit)
 }
 
 // A read error while choosing the pinned base fails the revocation check;
@@ -560,8 +560,8 @@ type vanishing struct {
 	armed, gone   bool
 }
 
-func (v *vanishing) Get(ctx context.Context, path string) ([]byte, error) {
-	raw, err := v.Transport.Get(ctx, path)
+func (v *vanishing) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
+	raw, err := v.Transport.GetLimited(ctx, path, limit)
 	if path == v.trigger {
 		v.armed = true
 	}
