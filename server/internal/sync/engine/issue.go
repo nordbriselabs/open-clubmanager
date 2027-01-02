@@ -73,7 +73,7 @@ var (
 	// its state (§15.1), and this device has no usable snapshot of its own to
 	// pin instead and cannot write one now. It is an ErrSnapshotSegment: the
 	// file has to come back, or another admin device approve.
-	ErrSnapshotUnchecked = fmt.Errorf("%w: it may hold changes without authority, and a file needed to rule that out is missing", ErrSnapshotSegment)
+	ErrSnapshotUnchecked = fmt.Errorf("%w: it may hold changes without authority, and a file needed to rule that out is missing; it has to come back, or another admin device that has read it has to approve", ErrSnapshotSegment)
 )
 
 // ScopeNotReadyError says why the checkpoint of an approval cannot name a

@@ -509,7 +509,8 @@ func TestBranchLostOwnSegmentMissing(t *testing.T) {
 }
 
 // An admin device whose own segment counts only on the lost branch (there
-// its epoch was raised) writes no snapshot it would not accept itself.
+// its epoch was raised) sends the change again. Its snapshots name the new
+// segment, the others can use them, and it writes only those that are due.
 func TestBranchLeftOwnSegmentInvalid(t *testing.T) {
 	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
@@ -527,8 +528,20 @@ func TestBranchLeftOwnSegmentInvalid(t *testing.T) {
 		s.a.member(10+i, "Other", "Change")
 		s.a.sync()
 	}
-	if n := s.b.written(4); n > 1 {
-		t.Errorf("%d snapshots in 4 syncs", n)
+	if n := s.b.written(4); n != 1 {
+		t.Errorf("%d snapshots in 4 syncs, want the one that is due", n)
+	}
+	if got := s.b.voids(s.b, core); got != "1-1 wrong_epoch" {
+		t.Fatalf("b's void segments: %q", got)
+	}
+	s.d.refresh()
+	for _, p := range s.b.periodicOf(core, s.b.dev.ID) {
+		if fr := s.b.validSnapshot(p).hdr.Streams[s.b.dev.ID]; fr.Seq != 2 {
+			t.Errorf("%s names b's segment %d, want 2, which holds the change again", p, fr.Seq)
+		}
+		if a, d := s.a.issueOf(p), s.d.issueOf(p); a != snapOK || d != snapOK {
+			t.Errorf("%s: issue %d for a, %d for d, want used", p, a, d)
+		}
 	}
 }
 
