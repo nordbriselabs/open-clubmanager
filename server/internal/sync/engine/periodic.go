@@ -94,7 +94,8 @@ type markRef struct{ table, pk string }
 // complete (floors reached), no stream of it waits or is quarantined for another
 // reason than a segment of a lost branch of the ACL (streamsStop), and its outbox
 // is empty (writePeriodic). A sync blocked after a restore never gets here. The
-// scopes written are added to rep.Snapshots; the caller uploads them.
+// scopes written are added to rep.Snapshots; the caller uploads them. A scope whose
+// state is too large for a snapshot is passed over, and remembered (oversize.go).
 func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, rep *Report) error {
 	head := chain[len(chain)-1]
 	self := e.self()
@@ -124,6 +125,14 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 			}
 		}
 		if !due {
+			if err := forgetOversize(ctx, e.DB, s); err != nil {
+				return err
+			}
+			continue
+		}
+		if still, err := e.stillOversize(ctx, s, uint64(e.snapshotLimit())); err != nil {
+			return err
+		} else if still {
 			continue
 		}
 		settled, err := e.settledState(ctx, chain, s)
@@ -131,6 +140,12 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 			return err
 		}
 		wrote, err := e.writePeriodic(ctx, chain, s, key, settled, snapWrite{again: owed})
+		if errors.Is(err, replica.ErrSnapshotTooLarge) {
+			if err := e.rememberOversize(ctx, s); err != nil {
+				return err
+			}
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -192,7 +207,8 @@ const maxOwnPinAge = 30 * 24 * time.Hour
 // its state of the scope now (settledState) or may not write a snapshot of it,
 // or when its HLC, or after, runs so far ahead of its wall clock that pinNewest
 // would not take the snapshot. With dry set it writes nothing, and returns
-// whether every check before that passes.
+// whether every check before that passes. If the state is too large for a snapshot,
+// the error is a replica.SnapshotTooLargeError.
 func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scope, after string, dry bool) (bool, error) {
 	var clock string
 	if err := e.DB.QueryRowContext(ctx, `SELECT hlc FROM sync_device WHERE id = 1`).Scan(&clock); err != nil {
@@ -214,11 +230,23 @@ func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scop
 	if err != nil || key == nil {
 		return false, err
 	}
+	// An approval that was interrupted is tried again on every sync (ResumeApprovals).
+	if still, err := e.stillOversize(ctx, s, 0); err != nil {
+		return false, err
+	} else if still {
+		return false, &replica.SnapshotTooLargeError{Scope: s}
+	}
 	settled, err := e.settledState(ctx, chain, s)
 	if err != nil || settled == nil {
 		return false, err
 	}
-	if wrote, err := e.writePeriodic(ctx, chain, s, key, settled, snapWrite{again: true, after: after, dry: dry}); err != nil || !wrote || dry {
+	wrote, err := e.writePeriodic(ctx, chain, s, key, settled, snapWrite{again: true, after: after, dry: dry})
+	if !dry && errors.Is(err, replica.ErrSnapshotTooLarge) {
+		if err := e.rememberOversize(ctx, s); err != nil {
+			return false, err
+		}
+	}
+	if err != nil || !wrote || dry {
 		return wrote && err == nil, err
 	}
 	// A failed upload stays queued: the next sync repeats it.
@@ -513,7 +541,8 @@ type snapWrite struct {
 // replay, and it is recorded as an own one with its upload. If the state is complete
 // (completeState), so is the snapshot, and that is remembered too. Nothing is written
 // either if the head of chain is no longer the accepted version: a device
-// removed since has its key.
+// removed since has its key. If the state does not fit into a snapshot file, the error
+// is a replica.SnapshotTooLargeError, and nothing is changed.
 func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.Scope, key []byte, settled *ownBase, how snapWrite) (bool, error) {
 	head := chain[len(chain)-1]
 	read := func(tx *sql.Tx) (map[string]segment.Frontier, *replica.Snapshot, error) {
@@ -614,8 +643,12 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 		path, hash, err := replica.QueueSnapshot(ctx, tx, replica.SnapshotSpec{
 			ClubID: e.Club.Genesis().ClubID, DeviceID: dev.ID, Sign: dev.Sign, Scope: s,
 			Epoch: head.Epochs[s], Key: key, ACLVersion: head.ACL.Version, HLC: ts, Streams: streams,
+			Limits: e.snapshotSize,
 		}, state)
 		if err != nil {
+			return err
+		}
+		if err := forgetOversize(ctx, tx, s); err != nil {
 			return err
 		}
 		if settled != nil {
@@ -682,8 +715,9 @@ func (e *Engine) wroteSame(ctx context.Context, chain []*acl.Version, s db.Scope
 }
 
 // wouldBeValid makes the checks of examineSnapshot that a snapshot of state with the
-// frontiers streams can still fail after those of writePeriodic: its content, and the
-// segment files at its frontiers, which may have been replaced in the folder.
+// frontiers streams can still fail after those of writePeriodic: its size (the error is a
+// replica.SnapshotTooLargeError), its content, and the segment files at its frontiers,
+// which may have been replaced in the folder.
 func (e *Engine) wouldBeValid(ctx context.Context, s db.Scope, streams map[string]segment.Frontier, state *replica.Snapshot) (bool, error) {
 	for d, fr := range streams {
 		if other, err := e.otherSegment(ctx, d, s, fr); err != nil || other {
@@ -692,6 +726,9 @@ func (e *Engine) wouldBeValid(ctx context.Context, s db.Scope, streams map[strin
 	}
 	plain, err := state.Encode()
 	if err != nil {
+		return false, err
+	}
+	if err := replica.CheckSnapshotSize(s, e.snapshotSize, plain); err != nil {
 		return false, err
 	}
 	_, err = replica.DecodeSnapshot(ctx, e.DB, segment.SchemaVersion, s, plain)

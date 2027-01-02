@@ -25,6 +25,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/keys"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
@@ -111,6 +112,8 @@ type Engine struct {
 	startFilled atomic.Bool
 	// keepBytes overrides maxKeptBytes when positive.
 	keepBytes int
+	// snapshotSize lowers the limits of a snapshot file in tests.
+	snapshotSize segment.Limits
 	// readFailed is set when checkSegment could not read a file that is there.
 	readFailed bool
 	// proven is set while revalidate rebuilds after a branch of the ACL was

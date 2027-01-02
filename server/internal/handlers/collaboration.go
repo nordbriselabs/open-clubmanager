@@ -28,6 +28,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
@@ -140,6 +141,7 @@ func codedFailure(err error) (int, openapi.ErrorResponse) {
 		{club.ErrMissingKey, http.StatusConflict, "MISSING_KEY"},
 		{engine.ErrSnapshotSegment, http.StatusConflict, "SNAPSHOT_SEGMENT_MISMATCH"},
 		{engine.ErrSnapshotGap, http.StatusConflict, "SNAPSHOT_GAP"},
+		{replica.ErrSnapshotTooLarge, http.StatusConflict, "SNAPSHOT_TOO_LARGE"},
 		{engine.ErrScopeNotStarted, http.StatusConflict, "SCOPE_NOT_STARTED"},
 		{engine.ErrSnapshotConflict, http.StatusConflict, "SNAPSHOT_CONFLICT"},
 		{engine.ErrSnapshotPurges, http.StatusConflict, "SNAPSHOT_PURGES"},
@@ -175,6 +177,10 @@ func codedFailure(err error) (int, openapi.ErrorResponse) {
 				// Without what was wrapped around it, such as local paths.
 				out.Error = entry.Error()
 				out.FolderEntry = strPtr(entry.Entry)
+			}
+			var large *replica.SnapshotTooLargeError
+			if errors.As(err, &large) {
+				out.TooLargeScope = strPtr(string(large.Scope))
 			}
 			var loss *club.ChangeLossError
 			if errors.As(err, &loss) {

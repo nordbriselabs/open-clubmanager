@@ -33,6 +33,9 @@ Im Ordner wird ein Unterordner „Open ClubManager – *Vereinsname*“ angelegt
 
 Die Daten, die schon auf diesem Gerät sind, werden zum Startstand des Vereins.
 
+!!! info "„Der Bereich … enthält mehr Daten, als diese App-Version an andere Geräte übergeben kann“"
+    Ein Bereich wie „Mitglieder“ oder „Finanzen“ kann zu groß werden, um ihn an andere Geräte zu übergeben, grob ab mehreren zehntausend Anwesenheiten oder Buchungen. Dann lässt sich kein Verein einrichten, und ein bestehender Verein kann vielleicht kein weiteres Gerät aufnehmen. Deine Daten bleiben unverändert, und du kannst normal weiterarbeiten. Auch der Abgleich mit Geräten, die schon dabei sind, läuft weiter. Aktualisiere die App, sobald es eine neue Version gibt. Den beim Einrichten angefangenen Unterordner kannst du löschen.
+
 ## 3. Notfallschlüssel
 
 Open ClubManager erzeugt einen **Notfallschlüssel**. Ohne ihn kommt niemand mehr an die Vereinsdaten, wenn alle Vorstandsgeräte verloren gehen.

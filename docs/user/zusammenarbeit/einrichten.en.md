@@ -33,6 +33,9 @@ A subfolder "Open ClubManager – *club name*" is created in the folder.
 
 The data already on this device becomes the club's starting state.
 
+!!! info "“The area … holds more data than this app version can hand to other devices”"
+    An area such as “Members” or “Finances” can become too large to be handed to other devices, roughly from several tens of thousands of attendances or bookings. Then no club can be set up, and an existing club may not be able to admit another device. Your data stays unchanged, and you can keep working as usual. The exchange with devices that are already part of the club goes on as well. Update the app once there is a new version. You can delete the subfolder that was started during the setup.
+
 ## 3. Emergency key
 
 Open ClubManager generates an **emergency key**. Without it, nobody can get to the club data again if all board devices are lost.

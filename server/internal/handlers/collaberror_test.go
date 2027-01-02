@@ -14,6 +14,8 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/engine"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 )
 
 // A refused role change reaches the UI as a code of its own, with the scopes
@@ -53,6 +55,26 @@ func TestCollabErrorKeyEntry(t *testing.T) {
 		if rec.Code != http.StatusConflict || e.Code == nil || *e.Code != tc.code || e.FolderEntry == nil || *e.FolderEntry != tc.entry ||
 			!strings.Contains(e.Error, tc.entry) || strings.Contains(rec.Body.String(), "anna") {
 			t.Errorf("%v: %d %s", tc.err, rec.Code, rec.Body)
+		}
+	}
+}
+
+// An area that is too large for a snapshot reaches the UI with its name, from setting up a
+// club as well as from an approval (issue #533).
+func TestCollabErrorSnapshotTooLarge(t *testing.T) {
+	for _, err := range []error{
+		fmt.Errorf("club: initial snapshot of %s: %w", db.ScopeFinance, &replica.SnapshotTooLargeError{Scope: db.ScopeFinance, Size: segment.ErrTooLarge}),
+		&replica.SnapshotTooLargeError{Scope: db.ScopeFinance},
+	} {
+		rec := httptest.NewRecorder()
+		collabError(rec, err)
+		var e openapi.ErrorResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusConflict || e.Code == nil || *e.Code != "SNAPSHOT_TOO_LARGE" || e.TooLargeScope == nil || *e.TooLargeScope != "finance" ||
+			!strings.Contains(e.Error, "finance") {
+			t.Errorf("%d %s", rec.Code, rec.Body)
 		}
 	}
 }

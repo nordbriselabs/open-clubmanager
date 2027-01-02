@@ -67,7 +67,24 @@ var (
 	ErrBadSignature = errors.New("segment: signature does not verify")
 	// ErrDecrypt is returned when the AEAD tag does not verify.
 	ErrDecrypt = errors.New("segment: decryption failed")
+	// ErrTooLarge is returned by Seal and CheckSize for content that no device would
+	// read, as it is beyond a limit of §11.2.
+	ErrTooLarge = errors.New("segment: too large")
 )
+
+// Limits are the sizes a file is written up to. Zero, or more than a limit of §11.2,
+// means that limit: no other device reads beyond it. Only tests lower them.
+type Limits struct{ Plaintext, Ciphertext int }
+
+func (l Limits) plaintext() int  { return within(l.Plaintext, MaxPlaintext) }
+func (l Limits) ciphertext() int { return within(l.Ciphertext, MaxCiphertext) }
+
+func within(n, limit int) int {
+	if n <= 0 {
+		return limit
+	}
+	return min(n, limit)
+}
 
 // Header is the header of a change segment (§11.1).
 type Header struct {
@@ -320,20 +337,57 @@ func NewNonce() (string, error) {
 // Seal builds a complete file: it encodes header (whose nonce must be set,
 // see NewNonce), compresses and encrypts plaintext under key with the header
 // bytes as associated data, and signs the result.
+// Content beyond a limit of §11.2 is an ErrTooLarge.
 func Seal(header any, nonceB64 string, plaintext, key []byte, priv ed25519.PrivateKey) ([]byte, error) {
+	return Limits{}.Seal(header, nonceB64, plaintext, key, priv)
+}
+
+// Seal is the function Seal with the limits l.
+func (l Limits) Seal(header any, nonceB64 string, plaintext, key []byte, priv ed25519.PrivateKey) ([]byte, error) {
 	hdr, err := json.Marshal(header)
 	if err != nil {
 		return nil, err
 	}
 	if len(hdr) > MaxHeader {
-		return nil, fmt.Errorf("segment: header of %d bytes exceeds the limit", len(hdr))
-	}
-	if len(plaintext) > MaxPlaintext {
-		return nil, fmt.Errorf("segment: plaintext of %d bytes exceeds the limit", len(plaintext))
+		return nil, fmt.Errorf("%w: header of %d bytes", ErrTooLarge, len(hdr))
 	}
 	nonce, err := wire.DecodeB64(nonceB64)
 	if err != nil || len(nonce) != chacha20poly1305.NonceSizeX {
 		return nil, errors.New("segment: invalid nonce")
+	}
+	gz, err := l.compress(plaintext)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := chacha20poly1305.NewX(key)
+	if err != nil {
+		return nil, err
+	}
+	ct := aead.Seal(nil, nonce, gz, hdr)
+	out := make([]byte, 0, prefixLen+len(hdr)+len(ct)+sigLen)
+	out = append(out, Magic...)
+	out = binary.BigEndian.AppendUint32(out, uint32(len(hdr)))
+	out = append(out, hdr...)
+	out = append(out, ct...)
+	return append(out, ed25519.Sign(priv, out)...), nil
+}
+
+// CheckSize returns an ErrTooLarge if Seal would for plaintext, whatever the header. It
+// compresses only what may be beyond the limit of the ciphertext.
+func (l Limits) CheckSize(plaintext []byte) error {
+	// Content that does not compress grows by 5 bytes per block of almost 64 KiB and by
+	// the frame of gzip.
+	if n := len(plaintext); n <= l.plaintext() && n+n/1000+1024 <= l.ciphertext() {
+		return nil
+	}
+	_, err := l.compress(plaintext)
+	return err
+}
+
+// compress returns the gzip of plaintext that Seal encrypts, or an ErrTooLarge.
+func (l Limits) compress(plaintext []byte) ([]byte, error) {
+	if len(plaintext) > l.plaintext() {
+		return nil, fmt.Errorf("%w: plaintext of %d bytes", ErrTooLarge, len(plaintext))
 	}
 	var gz bytes.Buffer
 	w, err := gzip.NewWriterLevel(&gz, gzip.BestCompression)
@@ -346,20 +400,10 @@ func Seal(header any, nonceB64 string, plaintext, key []byte, priv ed25519.Priva
 	if err := w.Close(); err != nil {
 		return nil, err
 	}
-	aead, err := chacha20poly1305.NewX(key)
-	if err != nil {
-		return nil, err
+	if n := gz.Len() + chacha20poly1305.Overhead; n > l.ciphertext() {
+		return nil, fmt.Errorf("%w: ciphertext of %d bytes", ErrTooLarge, n)
 	}
-	ct := aead.Seal(nil, nonce, gz.Bytes(), hdr)
-	if len(ct) > MaxCiphertext {
-		return nil, fmt.Errorf("segment: ciphertext of %d bytes exceeds the limit", len(ct))
-	}
-	out := make([]byte, 0, prefixLen+len(hdr)+len(ct)+sigLen)
-	out = append(out, Magic...)
-	out = binary.BigEndian.AppendUint32(out, uint32(len(hdr)))
-	out = append(out, hdr...)
-	out = append(out, ct...)
-	return append(out, ed25519.Sign(priv, out)...), nil
+	return gz.Bytes(), nil
 }
 
 // EncodeOps returns the plaintext of a segment: the JSON array of ops.

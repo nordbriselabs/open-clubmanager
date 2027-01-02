@@ -273,6 +273,14 @@ clears its flag.
 | `sync_restore_marks` | High-water marks (JSON) of a database replaced by a restore, or left by a switch to another database file, that could not be carried over; a later restore or switch is checked against them. A switch from a database with newer marks of the same club and device raises them; they are never lowered. `sync_club.restore_blocked` says why sync is blocked after such a restore or switch (`docs/sync-protocol.md` §8.4) |
 | `sync_unfinished_clubs` | Clubs this device began to create but that are not confirmed: `club_id` and the folder of the attempt (`''` if not known). Noted before the first file is written and removed once the club is in use. Confirming the club takes its storage location from here. It names the leftover folder to the person and lets the next creation pass over it; it never decides whether a club may be undone (`docs/sync-protocol.md` §17.1) |
 
+`sync_scopes` has three more columns for a scope whose state is too large for a snapshot
+(migration 73): `oversize_at`, when this device last found that out (UTC; NULL: not known to
+be too large), and `oversize_segments` and `oversize_purges`, the sum of the positions of its
+streams and the number of its rows erased for good at that time. They only decide when the
+device tries again, and name the scope in the status. They never stand for a snapshot that
+was written. They are emptied once the scope has a snapshot or needs none
+(`docs/sync-protocol.md` §15.1, "Scopes too large for a snapshot").
+
 What happens to an entry of `sync_outbox`, by its `taken_back`:
 
 | Event | 0: not sent | 1: complete | 2: reduced | 3: empty |

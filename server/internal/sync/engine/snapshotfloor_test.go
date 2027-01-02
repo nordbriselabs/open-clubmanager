@@ -230,6 +230,7 @@ func TestSnapshotFloorSurvivesRestore(t *testing.T) {
 			editBackup(a.t, backup, `ALTER TABLE sync_scopes DROP COLUMN rests_acl`, `ALTER TABLE sync_own_snapshots DROP COLUMN rests_acl`,
 				`ALTER TABLE sync_streams DROP COLUMN snapshot_floor`, `DROP TABLE sync_scope_marks`, `DROP TABLE sync_pinned_types`, `DROP TABLE sync_start_floors`, `DROP TABLE sync_snapshot_verdicts`,
 				`ALTER TABLE sync_scopes DROP COLUMN filled_acl`, `ALTER TABLE sync_scopes DROP COLUMN fill_gap`,
+				`ALTER TABLE sync_scopes DROP COLUMN oversize_at`, `ALTER TABLE sync_scopes DROP COLUMN oversize_segments`, `ALTER TABLE sync_scopes DROP COLUMN oversize_purges`,
 				`DELETE FROM goose_db_version WHERE version_id >= 66`)
 		}},
 		{"lower in the backup", func(a *node, backup string) {

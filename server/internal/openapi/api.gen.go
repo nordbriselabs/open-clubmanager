@@ -1114,6 +1114,10 @@ type ErrorResponse struct {
 	// not help either.
 	StoppedScopes *[]string `json:"stoppedScopes,omitempty"`
 
+	// TooLargeScope With `SNAPSHOT_TOO_LARGE`: the data area (docs/sync-protocol.md §4.1)
+	// that holds too much data to be handed to other devices.
+	TooLargeScope *string `json:"tooLargeScope,omitempty"`
+
 	// UndoCopy With any code, in `POST /collaboration/club/undo`: the request that
 	// removes the unfinished club reported an error, so it is not known
 	// whether the club was undone. No data was cleared. The file name of
