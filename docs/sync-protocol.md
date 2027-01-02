@@ -1309,7 +1309,7 @@ names the scope:
 | Error | Reason |
 |---|---|
 | `SNAPSHOT_GAP` | A segment file the new device needs is missing, and the device cannot write a snapshot that closes the gap. Names the first missing file, and the device that vouches for the position if that is a single other one |
-| `SNAPSHOT_SEGMENT_MISMATCH` | The newest snapshot is not checkable ([§15.1](#151-snapshots)), and the device has no usable one of its own and cannot write one now, or that one would not reach the floors. The same code stands for a segment file that does not match the newest snapshot |
+| `SNAPSHOT_SEGMENT_MISMATCH` | The newest snapshot is not checkable ([§15.1](#151-snapshots)), and the device has no usable one of its own and cannot write one now, or that one would not reach the floors. The message says that the missing file has to come back or another admin device approve. The same code stands for a segment file that does not match the newest snapshot |
 | `SCOPE_NOT_STARTED` | The device has no starting state of the scope, its state there was never verified ([§15.1](#151-snapshots)), its base has to be checked, an own floor is open, own segments are missing, or it owes a snapshot ("Snapshot owed" below) it cannot write or upload now |
 
 The device checks all scopes before it writes a snapshot for any of them. It also checks
