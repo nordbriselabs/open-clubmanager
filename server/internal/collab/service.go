@@ -571,6 +571,10 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 			s.badKeys = len(res.BadKeys)
 			s.ownKeys = slices.Clone(rep.MissingKeys)
 			s.incomplete = slices.Clone(rep.Incomplete)
+		}
+		// Also if a later step failed: anybody who may write to the folder can make each
+		// upload fail.
+		if rep != nil {
 			s.bases = slices.Clone(rep.Bases)
 		}
 	}

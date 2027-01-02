@@ -32,6 +32,8 @@ type BaseNotice struct {
 	// Open lists these segments, with MayLack. It is empty if they are not known, as after a
 	// start of the app while a rebuild is pending.
 	Open []OpenSegment
+	// OpenMore is the number of further ones Open leaves out (maxOpenSegments).
+	OpenMore int
 }
 
 // OpenSegment is a segment below a snapshot that could not be checked.
@@ -51,7 +53,7 @@ const (
 	OpenKey = "key"
 	// OpenACL: it names a version of the access list this device does not have yet.
 	OpenACL = "acl_version"
-	// OpenApp: a newer app version wrote it.
+	// OpenApp: this app version cannot read or apply it.
 	OpenApp = "app_version"
 	// OpenSignature: the snapshot names a file that the device of the stream did not sign.
 	OpenSignature = "signature"
@@ -62,9 +64,16 @@ const (
 	OpenUnclear = "unclear"
 )
 
-// openSegments returns the segments of waits, each once.
-func openSegments(waits ...snapWait) []OpenSegment {
-	var out []OpenSegment
+// maxOpenSegments bounds the lists of open segments. Any device that may write can add as
+// many as it likes that have to wait, for example by naming a newer schema version.
+const maxOpenSegments = 100
+
+// openSegments returns the segments of waits, each once, and how many it left out. Those
+// whose files are missing come first, as somebody can bring them back. Of each stream only
+// the topmost missing one is known: no hash leads further down.
+func openSegments(waits ...snapWait) (out []OpenSegment, more int) {
+	seen := map[OpenSegment]bool{}
+	var others []OpenSegment
 	for _, w := range waits {
 		reason := OpenUnclear
 		switch w.kind {
@@ -81,11 +90,22 @@ func openSegments(waits ...snapWait) []OpenSegment {
 		case waitCutoff:
 			reason = OpenCutoff
 		}
-		if o := (OpenSegment{Device: w.ref.device, Seq: w.ref.seq, Reason: reason}); !slices.Contains(out, o) {
+		o := OpenSegment{Device: w.ref.device, Seq: w.ref.seq, Reason: reason}
+		if seen[o] {
+			continue
+		}
+		seen[o] = true
+		if w.kind == waitFile {
 			out = append(out, o)
+		} else {
+			others = append(others, o)
 		}
 	}
-	return out
+	out = append(out, others...)
+	if more = len(out) - maxOpenSegments; more > 0 {
+		return slices.Clone(out[:maxOpenSegments]), more
+	}
+	return out, 0
 }
 
 // Contradiction names the two snapshots that differ although every change of the segments
@@ -101,10 +121,13 @@ type Contradiction struct {
 	// two honest snapshots may differ. That makes the contradiction no less a warning: whoever
 	// can delete files could hide a real one otherwise.
 	Open []OpenSegment
+	// OpenMore is the number of further ones Open leaves out (maxOpenSegments).
+	OpenMore int
 }
 
 // baseNotices returns what to report about the bases of the readable scopes, after
-// fillScopes looked for what they lack. It reads no segment.
+// fillScopes looked for what they lack. It reads the folder only after a removal
+// (baseComplete).
 func (e *Engine) baseNotices(ctx context.Context, chain []*acl.Version) ([]BaseNotice, error) {
 	var out []BaseNotice
 	for _, s := range readable(chain[len(chain)-1], e.self()) {
@@ -136,7 +159,7 @@ func (e *Engine) baseNotices(ctx context.Context, chain []*acl.Version) ([]BaseN
 				return nil, err
 			}
 			if n.MayLack = !complete; n.MayLack {
-				n.Open = openSegments(e.fillWaits[s]...)
+				n.Open, n.OpenMore = openSegments(e.fillWaits[s]...)
 			}
 		}
 		if n.Completed || n.MayLack {

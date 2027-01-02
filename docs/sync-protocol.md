@@ -2861,9 +2861,14 @@ prevents duplicates whenever it can see them.
   segment below the positions could not be checked ([§8.4](#84-rollback-protection), "Changes
   missing below a position"). Each such segment is named with its stream, its position and the
   reason: the file is missing or cannot be read, its key or its version of the access list is
-  not there yet, a newer app version wrote it, the device of the stream did not sign it, or
-  the position does not lead on to the cutoff of a removed device. That is no security
-  warning. It ends by itself once everything could be checked.
+  not there yet, this app version cannot read or apply it, the device of the stream did not
+  sign it, the position does not lead on to the cutoff of a removed device, or it is unclear.
+  Of the missing files that is the topmost missing one per stream: what lies below it is not
+  known until it is back. At most 100 segments are listed, missing files first, and the
+  number of the rest. The same goes for the list in a security warning, which never depends
+  on it. A base known to be complete causes no notice; after the removal of a device that has
+  to be confirmed from its file. The notice is no security warning. That changes may be
+  missing ends by itself once everything could be checked.
 
   **Limits.** If a segment below S0 is missing, S0 may lack something that the base holds.
   Then the scope does not start, also if the author of S0 wrote a newer one. The other way

@@ -917,7 +917,8 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 	}
 	switch res.Verdict {
 	case ReplayDifferent:
-		st.noteContradiction(replacement, Contradiction{Path: b.path, Author: b.hdr.DeviceID, BasePath: res.Base, BaseAuthor: res.BaseAuthor, Open: res.Open})
+		st.noteContradiction(replacement, Contradiction{Path: b.path, Author: b.hdr.DeviceID, BasePath: res.Base, BaseAuthor: res.BaseAuthor,
+			Open: res.Open, OpenMore: res.OpenMore})
 		return nil, nil
 	case ReplaySegmentInvalid:
 		st.note(replacement, b.path, StartReplayUnverified, false, "")

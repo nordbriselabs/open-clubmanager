@@ -136,15 +136,21 @@ func TestContradictionWithAMadeUpPosition(t *testing.T) {
 // If no file is missing, the notice says why a segment could not be checked, and which one.
 func TestNoticeNamesTheReason(t *testing.T) {
 	t.Parallel()
-	for reason, forge := range map[string]craft{
-		OpenSignature: {},
-		OpenApp:       {schema: segment.SchemaVersion + 1},
+	other := []op.Op{memberOp("other", hlcAt(time.Now(), 1), 99)}
+	for name, tc := range map[string]struct {
+		reason string
+		forge  craft
+	}{
+		"signed by another device": {OpenSignature, craft{ops: other}},
+		"newer schema version":     {OpenApp, craft{ops: other, schema: segment.SchemaVersion + 1}},
+		// As with the gate for purges closed: the version is known, the app cannot apply it.
+		"not supported by this app": {OpenApp, craft{ops: []op.Op{purgeOp("members", map[string]any{"id": "x"}, hlcAt(time.Now(), 1))}}},
 	} {
-		t.Run(reason, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			reason, forge := tc.reason, tc.forge
 			c := newVoidClub(t, acl.RoleBoard)
 			forge.scope, forge.seq = core, 1
-			forge.ops = []op.Op{memberOp("other", hlcAt(time.Now(), 1), 99)}
 			if reason == OpenSignature {
 				forge.signer = c.r
 			}

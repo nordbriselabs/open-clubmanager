@@ -224,7 +224,13 @@ are, no snapshot that is known to lack changes is an S0, also if the device star
   show it (#999).
 - No file need be missing for an open snapshot: its author may have named a file that the device
   of the stream did not sign, or a position that does not lead to the cutoff of a removed device.
-  So each open segment is named with its stream, its position and the reason.
+  So each open segment is named with its stream, its position and the reason. Of the missing
+  ones that is only the **topmost missing one per stream**, as no hash leads further down. Once
+  that is back, the next one may be named. At most 100 are listed, missing files first, with the
+  number of the rest: a device that may write can add any number that have to wait.
+- If a device was removed since the base was found complete, that has to be confirmed once from its
+  file and the way to the cutoff. While a file is missing for that, the notice is there. Without a
+  removal the file of the base is not needed.
 - The warning about a contradiction names the open segments below either snapshot in the same way.
   It stays a security warning: whoever can delete files could hide a real contradiction otherwise.
 

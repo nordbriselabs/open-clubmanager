@@ -98,6 +98,9 @@ type Engine struct {
 	opens map[string]openCheck
 	// fillWaits holds, by scope, what fillBelow found missing the last time.
 	fillWaits map[db.Scope][]snapWait
+	// baseWaits holds, by ACL head and hash of a base remembered as complete, what has to
+	// arrive before it makes sense to ask again whether that holds after a removal.
+	baseWaits map[string][]snapWait
 	// fillFinds holds, by scope, the void and the invalid segments fillBelow found until
 	// they are stored.
 	fillFinds map[db.Scope]unstoredFinds

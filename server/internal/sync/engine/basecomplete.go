@@ -134,20 +134,52 @@ func (e *Engine) completeState(ctx context.Context, chain []*acl.Version, s db.S
 	if err != nil {
 		return false, err
 	}
+	// What is stored from this lasts, so the file of the base has to be there, unlike for a
+	// notice.
+	if h, err := e.baseHeader(ctx, path, hash); err != nil || h == nil {
+		return false, err
+	}
 	return e.baseComplete(ctx, chain, s, path, hash, known)
 }
 
 // baseComplete reports whether the base of scope s with path and hash, about which known is
-// stored, is known to be complete also after the removal of a device. For that its header is
-// read, and without its file the answer is no.
+// stored, is known to be complete. Its file is read only if a device was removed since that
+// was found, and then the answer is no while the file, or one on the way to the cutoff, is
+// missing. A yes is stored under the newest version of chain. A no is kept in memory until
+// the file it waits for is there, as every sync asks (baseNotices).
 func (e *Engine) baseComplete(ctx context.Context, chain []*acl.Version, s db.Scope, path, hash string, known *completeness) (bool, error) {
 	if known == nil || known.verdict != snapComplete {
 		return false, nil
+	}
+	head := chain[len(chain)-1]
+	if !slices.ContainsFunc(head.ACL.Devices, func(d acl.Device) bool { return removedSince(chain, known.at, d.DeviceID) }) {
+		return true, nil
+	}
+	key := head.Hash() + " " + hash
+	if waits, ok := e.baseWaits[key]; ok {
+		if over, err := e.waitOver(ctx, head, s, waits); err != nil || !over {
+			return false, err
+		}
+		delete(e.baseWaits, key)
 	}
 	h, err := e.baseHeader(ctx, path, hash)
 	if err != nil || h == nil {
 		return false, err
 	}
 	stands, wait, err := e.stillCounts(ctx, chain, s, h, known)
-	return stands && wait == nil, err
+	if err != nil {
+		return false, err
+	}
+	if stands && wait == nil {
+		return true, e.storeVerdict(ctx, head, s, &base{path: path, hash: hash}, known)
+	}
+	var waits []snapWait
+	if wait != nil {
+		waits = append(waits, *wait)
+	}
+	if e.baseWaits == nil {
+		e.baseWaits = map[string][]snapWait{}
+	}
+	e.baseWaits[key] = waits
+	return false, nil
 }

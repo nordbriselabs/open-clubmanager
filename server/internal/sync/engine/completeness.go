@@ -86,7 +86,7 @@ const (
 
 	// Nothing that can arrive while the app runs ends these.
 
-	waitApp       // an update: a newer app version wrote the segment
+	waitApp       // an update: this app version cannot read or apply the segment
 	waitSignature // the device of the stream did not sign the file
 	waitCutoff    // the position does not lead to the cutoff of the removed device
 )
@@ -519,7 +519,8 @@ func (e *Engine) waitFor(head *acl.Version, h *segment.Header, r segmentRef) sna
 	case e.keys[keyRef{r.scope, h.Epoch}] == nil:
 		return snapWait{kind: waitKey, ref: r, n: h.Epoch}
 	}
-	return snapWait{kind: waitNone, ref: r}
+	// All else that verify lets wait is a change this app version does not support.
+	return snapWait{kind: waitApp, ref: r}
 }
 
 // leadsToCutoff reports whether the stream of r, a position a snapshot names, may count:
