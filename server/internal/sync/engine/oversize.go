@@ -22,8 +22,12 @@ import (
 const oversizeRetry = 7 * 24 * time.Hour
 
 // oversizeState is what tells whether the state of a scope changed since: the segments
-// accepted, summed over its streams, and the rows erased for good. Only the latter make a
-// state much smaller, a deleted row stays as a tombstone.
+// accepted, summed over its streams, and the rows erased for good. An erasure always makes
+// the state smaller, while a deleted row stays as a tombstone. A single other change can
+// do so too, like one that empties a very long field. That is not told apart: the periodic
+// snapshot is then tried after further segments or oversizeRetry, an approval at once.
+// Changes below the positions show in neither number, so fillIn and readBackIn forget
+// what was noted.
 type oversizeState struct{ segments, purges uint64 }
 
 func (e *Engine) oversizeState(ctx context.Context, s db.Scope) (st oversizeState, err error) {
@@ -44,9 +48,10 @@ func (e *Engine) oversizeState(ctx context.Context, s db.Scope) (st oversizeStat
 }
 
 // stillOversize reports whether scope s was too large for a snapshot and need not be tried
-// again yet: since then at most segments were accepted, no row was erased for good and
-// oversizeRetry did not pass. A clock that was set back does not make it wait longer.
-func (e *Engine) stillOversize(ctx context.Context, s db.Scope, segments uint64) (bool, error) {
+// again yet: up to now, its oversizeState, at most segments were accepted since, no row was
+// erased for good and oversizeRetry did not pass. A clock that was set back does not make
+// it wait longer.
+func (e *Engine) stillOversize(ctx context.Context, s db.Scope, now oversizeState, segments uint64) (bool, error) {
 	var at sql.NullString
 	var then oversizeState
 	err := e.DB.QueryRowContext(ctx, `SELECT oversize_at, oversize_segments, oversize_purges FROM sync_scopes WHERE scope = ?`, s).
@@ -64,25 +69,41 @@ func (e *Engine) stillOversize(ctx context.Context, s db.Scope, segments uint64)
 	if age := e.Now().Sub(tried); age < 0 || age >= oversizeRetry {
 		return false, nil
 	}
-	now, err := e.oversizeState(ctx, s)
-	if err != nil {
-		return false, err
-	}
 	return now.purges == then.purges && now.segments >= then.segments && now.segments-then.segments <= segments, nil
 }
 
-// rememberOversize records that the present state of scope s is too large.
-func (e *Engine) rememberOversize(ctx context.Context, s db.Scope) error {
-	st, err := e.oversizeState(ctx, s)
-	if err != nil {
-		return err
-	}
-	_, err = e.DB.ExecContext(ctx, `UPDATE sync_scopes SET oversize_at = ?, oversize_segments = ?, oversize_purges = ? WHERE scope = ?`,
+// rememberOversize records that the state of scope s is too large. st is its oversizeState
+// from before the try: what changed meanwhile, like a row erased for good on this device,
+// then counts as a change since.
+func (e *Engine) rememberOversize(ctx context.Context, s db.Scope, st oversizeState) error {
+	_, err := e.DB.ExecContext(ctx, `UPDATE sync_scopes SET oversize_at = ?, oversize_segments = ?, oversize_purges = ? WHERE scope = ?`,
 		e.Now().UTC().Truncate(time.Second).Format(time.RFC3339), st.segments, st.purges, s)
 	return err
 }
 
-// forgetOversize is called once scope s got a snapshot, or needs none.
+// startAwaited reports whether a device that may read scope s was admitted under head, and
+// this device still has to write its enrollment checkpoint (ResumeApprovals). That may
+// need a snapshot of the scope although none is due.
+func (e *Engine) startAwaited(ctx context.Context, head *acl.Version, s db.Scope) (bool, error) {
+	rows, err := e.DB.QueryContext(ctx, `SELECT device_id FROM sync_issued_checkpoints WHERE ciphertext IS NULL`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return false, err
+		}
+		if d := head.Device(id); d != nil && d.Active() && head.Perm(id, s).CanRead() {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// forgetOversize is called once scope s got a snapshot or needs none, and when its state
+// changed in a way oversizeState does not show.
 func forgetOversize(ctx context.Context, tx interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }, s db.Scope) error {

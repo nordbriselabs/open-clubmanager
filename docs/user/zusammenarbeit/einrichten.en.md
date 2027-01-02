@@ -34,7 +34,10 @@ A subfolder "Open ClubManager – *club name*" is created in the folder.
 The data already on this device becomes the club's starting state.
 
 !!! info "“The area … holds more data than this app version can hand to other devices”"
-    An area such as “Members” or “Finances” can become too large to be handed to other devices, roughly from several tens of thousands of attendances or bookings. Then no club can be set up, and an existing club may not be able to admit another device. Your data stays unchanged, and you can keep working as usual. The exchange with devices that are already part of the club goes on as well. Update the app once there is a new version. You can delete the subfolder that was started during the setup.
+    An area such as “Members” or “Finances” can become too large to be handed to other devices, roughly from several tens of thousands of attendances or bookings. Then no club can be set up, and an existing club may not be able to admit another device. Your data stays unchanged, and you can keep working as usual. The exchange with devices that are already part of the club goes on as well. Update the app once there is a new version.
+
+    - **If the message appears while you admit a device, delete nothing in the shared folder.** The subfolder belongs to your running club and holds the data for everyone.
+    - Only if **setting up a new club** failed with this message, a subfolder that was started is left over. You can delete the subfolder created by that attempt. If you are not sure which one it is, leave it there. It does no harm.
 
 ## 3. Emergency key
 

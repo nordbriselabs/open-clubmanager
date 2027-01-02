@@ -125,12 +125,22 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 			}
 		}
 		if !due {
+			// An interrupted approval may still need one, and would try on every sync.
+			if awaited, err := e.startAwaited(ctx, head, s); err != nil {
+				return err
+			} else if awaited {
+				continue
+			}
 			if err := forgetOversize(ctx, e.DB, s); err != nil {
 				return err
 			}
 			continue
 		}
-		if still, err := e.stillOversize(ctx, s, uint64(e.snapshotLimit())); err != nil {
+		now, err := e.oversizeState(ctx, s)
+		if err != nil {
+			return err
+		}
+		if still, err := e.stillOversize(ctx, s, now, uint64(e.snapshotLimit())); err != nil {
 			return err
 		} else if still {
 			continue
@@ -141,7 +151,7 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 		}
 		wrote, err := e.writePeriodic(ctx, chain, s, key, settled, snapWrite{again: owed})
 		if errors.Is(err, replica.ErrSnapshotTooLarge) {
-			if err := e.rememberOversize(ctx, s); err != nil {
+			if err := e.rememberOversize(ctx, s, now); err != nil {
 				return err
 			}
 			continue
@@ -206,9 +216,10 @@ const maxOwnPinAge = 30 * 24 * time.Hour
 // after, if that is not "". It returns false when this device cannot vouch for
 // its state of the scope now (settledState) or may not write a snapshot of it,
 // or when its HLC, or after, runs so far ahead of its wall clock that pinNewest
-// would not take the snapshot. With dry set it writes nothing, and returns
+// would not take the snapshot. With dry set it writes no snapshot, and returns
 // whether every check before that passes. If the state is too large for a snapshot,
-// the error is a replica.SnapshotTooLargeError.
+// the error is a replica.SnapshotTooLargeError, and that is remembered (oversize.go),
+// also with dry set.
 func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scope, after string, dry bool) (bool, error) {
 	var clock string
 	if err := e.DB.QueryRowContext(ctx, `SELECT hlc FROM sync_device WHERE id = 1`).Scan(&clock); err != nil {
@@ -230,8 +241,13 @@ func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scop
 	if err != nil || key == nil {
 		return false, err
 	}
-	// An approval that was interrupted is tried again on every sync (ResumeApprovals).
-	if still, err := e.stillOversize(ctx, s, 0); err != nil {
+	// An approval that was interrupted is tried again on every sync (ResumeApprovals), and
+	// ends with its dry run if the state is too large.
+	now, err := e.oversizeState(ctx, s)
+	if err != nil {
+		return false, err
+	}
+	if still, err := e.stillOversize(ctx, s, now, 0); err != nil {
 		return false, err
 	} else if still {
 		return false, &replica.SnapshotTooLargeError{Scope: s}
@@ -241,8 +257,8 @@ func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scop
 		return false, err
 	}
 	wrote, err := e.writePeriodic(ctx, chain, s, key, settled, snapWrite{again: true, after: after, dry: dry})
-	if !dry && errors.Is(err, replica.ErrSnapshotTooLarge) {
-		if err := e.rememberOversize(ctx, s); err != nil {
+	if errors.Is(err, replica.ErrSnapshotTooLarge) {
+		if err := e.rememberOversize(ctx, s, now); err != nil {
 			return false, err
 		}
 	}

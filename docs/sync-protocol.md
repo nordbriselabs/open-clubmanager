@@ -1310,7 +1310,8 @@ names the scope:
 |---|---|
 | `SNAPSHOT_GAP` | A segment file the new device needs is missing, and the device cannot write a snapshot that closes the gap. Names the first missing file, and the device that vouches for the position if that is a single other one |
 | `SNAPSHOT_SEGMENT_MISMATCH` | The newest snapshot is not checkable ([§15.1](#151-snapshots)), and the device has no usable one of its own and cannot write one now, or that one would not reach the floors. The message says that the missing file has to come back or another admin device approve. The same code stands for a segment file that does not match the newest snapshot |
-| `SCOPE_NOT_STARTED` | The device has no starting state of the scope, its state there was never verified ([§15.1](#151-snapshots)), its base has to be checked, an own floor is open, own segments are missing, or it owes a snapshot ("Snapshot owed" below) it cannot write or upload now |
+| `SCOPE_NOT_STARTED` | The device has no starting state of the scope, its state there was never verified ([§15.1](#151-snapshots)), its base has to be checked, an own floor is open, own segments are missing, or it owes a snapshot ("Snapshot owed" below) it cannot write or upload now, for another reason than its size |
+| `SNAPSHOT_TOO_LARGE` | The device has to write a snapshot of the scope first, also an owed one, and its state is too large for one ([§15.1](#151-snapshots), "Scopes too large for a snapshot") |
 
 The device checks all scopes before it writes a snapshot for any of them. It also checks
 whether it could write one, and whether that one, also an owed one, would be a start. So
@@ -1603,7 +1604,8 @@ reads them back:
   when the app stopped in between, the scope counts as owed as well. Before the
   device names a snapshot of the scope in an enrollment checkpoint, it MUST
   upload such a waiting file, and write and upload an owed snapshot. If it
-  cannot, the approval fails before anything is written (`SCOPE_NOT_STARTED`),
+  cannot, the approval fails before anything is written (`SCOPE_NOT_STARTED`, or
+  `SNAPSHOT_TOO_LARGE` if the state is too large for a snapshot),
   for as long as that lasts: a device that cannot write a snapshot of the scope
   (a stream of the scope waits or is quarantined, a rebuild is pending, or
   another condition of [§15.1](#151-snapshots)) admits no device that may read
@@ -3108,14 +3110,24 @@ prevents duplicates whenever it can see them.
   - Finding out the size takes reading and compressing the whole state. So the device
     remembers the try (`sync_scopes`, [§20](#20-local-state)) and repeats it only after
     7 days, once more than 1,000 further segments were accepted, or once a further row was
-    erased for good, which is what makes a state much smaller. After a rebuild of the
-    scope it tries again as well.
+    erased for good. What counts is the state from before the try, so an erasure made
+    meanwhile is a further one. It also tries again after a rebuild of the scope, and after
+    changes below its positions were applied: own ones read back
+    ([§8.4](#84-rollback-protection)) or ones of others that were missing.
+  - An erasure always makes the state smaller, a deleted row stays as a tombstone. A single
+    other change can make it much smaller too, for example one that empties a very long
+    field. The device does not tell that apart from other changes, so the periodic snapshot
+    may then wait for one of the thresholds above.
   - The status names the scope with the fixed reason `too_large`, until the scope has a
-    snapshot or needs none, for example because another admin device wrote one. The API
-    does not pass this on yet (#530).
+    snapshot or needs none, for example because another admin device wrote one. While the
+    enrollment checkpoint of an admitted device that may read the scope is still to be
+    written, the scope may need one even if none is due. The API does not pass the status on
+    yet (#530).
   - An approval that needs a new snapshot of the scope to pin
-    ([§17.2](#172-inviting-a-device)) is refused with the scope and the reason, before
-    anything is written. It is tried again as soon as anything in the scope changed. If a
+    ([§17.2](#172-inviting-a-device)) is refused with the scope and the reason
+    (`SNAPSHOT_TOO_LARGE`), before anything is written. The device remembers this try as
+    well. So an interrupted approval, which goes on with every sync, reads the state again
+    only once anything in the scope changed, or after 7 days. If a
     valid snapshot in the folder is enough, devices are admitted as before.
   - A removal writes no snapshot itself ("Replacement after a revocation" below). If the
     removed device wrote the newest one, the scope has no usable snapshot until it fits

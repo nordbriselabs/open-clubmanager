@@ -278,7 +278,8 @@ clears its flag.
 be too large), and `oversize_segments` and `oversize_purges`, the sum of the positions of its
 streams and the number of its rows erased for good at that time. They only decide when the
 device tries again, and name the scope in the status. They never stand for a snapshot that
-was written. They are emptied once the scope has a snapshot or needs none
+was written. They are emptied once the scope has a snapshot or needs none, and when changes
+below the positions of the device were applied
 (`docs/sync-protocol.md` §15.1, "Scopes too large for a snapshot").
 
 What happens to an entry of `sync_outbox`, by its `taken_back`:

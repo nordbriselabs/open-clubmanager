@@ -244,12 +244,14 @@ func TestOversizedScopeStopsApproval(t *testing.T) {
 			t.Errorf("%s: snapshots %v, owed %v, floor %q", when, got, a.owed(), a.floor())
 		}
 	}
+	// Scopes are planned dry first, and a refusal ends there (scopeStarts).
 	plan("dry run", true)
-	if got := a.skipped(); len(got) != 0 {
+	if got := a.skipped(); !slices.Equal(got, []db.Scope{core}) {
 		t.Errorf("a dry run noted %v", got)
 	}
-	plan("first", false)
-	plan("again", false)
+	a.eng.snapshotSize = segment.Limits{} // only the note refuses now
+	plan("dry run again", true)
+	plan("then", false)
 	if rep := a.sync(); len(rep.Snapshots) != 0 || !a.owed() {
 		t.Errorf("snapshots %v, owed %v", rep.Snapshots, a.owed())
 	}
@@ -261,6 +263,126 @@ func TestOversizedScopeStopsApproval(t *testing.T) {
 	a.eng.keys = map[keyRef][]byte{}
 	if _, err := a.eng.planStart(ctx, a.club.Chain(), core, false); err != nil || a.owed() || len(a.skipped()) != 0 {
 		t.Errorf("after a change: %v, owed %v, skipped %v", err, a.owed(), a.skipped())
+	}
+}
+
+// wantResumeTooLarge lets n go on with interrupted approvals, which has to fail as
+// members.core is too large, and is then reported.
+func (n *node) wantResumeTooLarge(when string) {
+	n.t.Helper()
+	var large *replica.SnapshotTooLargeError
+	if err := n.eng.ResumeApprovals(ctx); !errors.As(err, &large) || large.Scope != core {
+		n.t.Fatalf("%s: %v", when, err)
+	}
+	if got := n.skipped(); !slices.Equal(got, []db.Scope{core}) {
+		n.t.Errorf("%s: reported as too large: %v", when, got)
+	}
+}
+
+// An approval that was interrupted and needs a new snapshot does not read and compress the
+// state again on every sync either, also if the thresholds ask for no snapshot, and after a
+// restart. It does on the first one after a change. Once no approval waits, nothing is
+// reported any more.
+func TestOversizedScopeWithInterruptedApproval(t *testing.T) {
+	t.Parallel()
+	interrupted := func(t *testing.T) (a, j *node) {
+		a, mem, putBack := gapClub(t)
+		putBack()
+		j = newNode(t, "j", mem)
+		safety := a.request(j, acl.RoleBoard)
+		a.exec(`CREATE TRIGGER store_fails BEFORE UPDATE ON sync_issued_checkpoints BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+		if ap, err := a.eng.Approve(ctx, j.dev.ID, safety); ap == nil || err == nil {
+			t.Fatalf("approve: %+v, %v", ap, err)
+		}
+		a.exec(`DROP TRIGGER store_fails`)
+		mustDelete(t, mem, layout.SegmentPath(a.dev.ID, core, 4))
+		if rep := a.sync(); len(rep.Snapshots) != 0 || len(a.skipped()) != 0 {
+			t.Fatalf("a snapshot was due: %v, skipped %v", rep.Snapshots, a.skipped())
+		}
+		a.eng.snapshotSize = segment.Limits{Plaintext: 100}
+		a.wantResumeTooLarge("first")
+		if rep := a.sync(); len(rep.Snapshots) != 0 {
+			t.Fatalf("snapshots %v", rep.Snapshots)
+		}
+		// From here on the state fits, so that every try shows.
+		a.eng = New(a.conn, a.club, a.tr)
+		return a, j
+	}
+	t.Run("goes on after a change", func(t *testing.T) {
+		a, j := interrupted(t)
+		for range 2 {
+			a.wantResumeTooLarge("unchanged")
+			a.sync()
+		}
+		a.member(5, "Nora", "Muster")
+		a.sync()
+		if err := a.eng.ResumeApprovals(ctx); err != nil {
+			t.Fatalf("after a change: %v", err)
+		}
+		a.finish(j)
+		if rep := j.sync(); len(rep.Incomplete) != 0 || len(a.skipped()) != 0 {
+			t.Errorf("incomplete %v, skipped %v", rep.Incomplete, a.skipped())
+		}
+	})
+	t.Run("new device removed", func(t *testing.T) {
+		a, j := interrupted(t)
+		if _, err := a.club.Revoke(ctx, j.dev.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		a.sync()
+		if got := a.skipped(); len(got) != 0 {
+			t.Errorf("reported as too large: %v", got)
+		}
+	})
+}
+
+// A row erased for good after the state was read does not count as known: the next sync
+// tries again.
+func TestOversizedScopeErasedDuringTheTry(t *testing.T) {
+	openPurgeGate(t)
+	a := newNode(t, "a", transport.NewMemory())
+	a.create()
+	a.member(1, "Erika", "Muster")
+	a.sync()
+	a.eng.SnapshotAge = time.Nanosecond
+	a.eng.snapshotSize = segment.Limits{Plaintext: 100}
+	erased := 0
+	// The last read before the scope is noted is that of a segment at the frontiers, behind
+	// the one of the state.
+	a.eng.Tr = &readHook{Transport: a.tr, fn: func() {
+		if len(a.skipped()) != 0 {
+			return
+		}
+		erased++
+		a.exec(`INSERT INTO sync_field_clock (tbl, pk, col, hlc, device_id, purged) VALUES ('members', ?, ?, ?, ?, 1)`,
+			op.EncodePK(map[string]any{"id": db.NewID()}), replica.PurgeAll, hlcAt(time.Now(), 0), a.dev.ID)
+	}}
+	if rep := a.sync(); len(rep.Snapshots) != 0 || erased == 0 || !slices.Equal(a.skipped(), []db.Scope{core}) {
+		t.Fatalf("snapshots %v, %d erased, skipped %v", rep.Snapshots, erased, a.skipped())
+	}
+	a.restartAt(time.Now())
+	if rep := a.sync(); !slices.Equal(rep.Snapshots, []db.Scope{core}) {
+		t.Errorf("snapshots %v, skipped %v", rep.Snapshots, a.skipped())
+	}
+}
+
+// Changes below the positions change the state, and no count of segments shows it: after
+// own ones were read back, or missing ones of others filled in, it is tried again at once.
+func TestOversizedScopeIsTriedAgainAfterChangesBelow(t *testing.T) {
+	t.Parallel()
+	for name, prepare := range map[string]func(t *testing.T) *node{
+		"read back": func(t *testing.T) *node { _, a, _, _ := restored(t); return a },
+		"filled in": func(t *testing.T) *node { _, _, b, _ := startedLacking(t); return b },
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := prepare(t)
+			n.exec(`UPDATE sync_scopes SET oversize_at = ?1, oversize_segments = (SELECT SUM(seq) FROM sync_streams WHERE scope = ?2) WHERE scope = ?2`,
+				time.Now().UTC().Format(time.RFC3339), core)
+			rep := n.sync()
+			if rep.ReadBack+rep.Filled == 0 || !slices.Contains(rep.Snapshots, core) {
+				t.Errorf("read back %d, filled %d, snapshots %v, skipped %v", rep.ReadBack, rep.Filled, rep.Snapshots, n.skipped())
+			}
+		})
 	}
 }
 
