@@ -2159,6 +2159,7 @@
         "errors": {
             "ADMIN_ACCOUNT_REQUIRED": "Seul un compte ayant le rôle « Administrateur » peut configurer et gérer la collaboration. Rien n'a été modifié.",
             "MEMBER_CHANGED": "Le membre a été modifié entre-temps. Rien n'a été enregistré. Vérifiez les données et réessayez.",
+            "NAME_TOO_LONG": "Votre nom ou le nom de cet appareil est trop long. Rien n'a été modifié. Veuillez saisir un nom plus court.",
             "CREATION_PENDING": "La création d'un club n'a pas été terminée sur cet appareil. Annulez-la d'abord sous « Collaboration ». Vos données sont conservées.",
             "UNFINISHED_CLUB_IN_USE": "Le dossier inachevé contient des fichiers qui ne proviennent pas de cet appareil. Rien n'a donc été annulé ni modifié. Vérifiez qui a accès au dossier.",
             "UNFINISHED_FOLDER_UNCHECKED": "Le dossier inachevé ne peut pas être vérifié pour le moment. Rien n'a été modifié.",

@@ -433,15 +433,27 @@ the folder could substitute a scope key they know.)*
 version, the sync goes on with the others, and the preview of the recovery kit names it as
 an invalid file ([§17.5](#175-recovery)). A device MUST NOT sign a larger list: the change
 fails, and no version is written. No club gets near the limit. Every version
-repeats the one before it, so lists only grow; a device takes up to 1.5 KiB and a change of
-rights up to 400 bytes for new epochs, without the names. Thousands of changes fit, and
-long before that the older versions would take gigabytes, which every device holds in
-memory. A signature has 86 characters, and the rest is room for white space around it.
-**Limits:** the app does not limit the length of names, so a version near the limit could
-be made on purpose. That takes an admin device, which could stop everybody's sync before
-too ([§21](#21-security-considerations)), or a join request with such a name that an admin
-approves. After it, a change that needs more room is refused, also a removal. The number of
-ACL files in the folder is not limited, so many of them can still take much memory.
+repeats the one before it, so lists only grow. A device takes up to 1.5 KiB, and its names
+up to 13 KiB more. A change of rights takes up to 400 bytes for new epochs. If somebody who
+can write to the folder occupies the next epochs each time, it skips up to 64 in every
+scope ([§9](#9-scope-keys-and-epochs)) and takes up to 24 KiB. So thousands of changes fit,
+or hundreds under such an attack, and before that the older versions would take gigabytes,
+which every device holds in memory. A signature has 86 characters, and the rest is room for
+white space around it.
+
+**Names.** `person` and `device_name` of a new device have at most 1,024 bytes each in
+UTF-8 *(since #1002)*. A device MUST NOT add one with a longer name, whether it creates the
+club, recovers it or approves a request: a request with a longer name is malformed, also if
+it was pinned before ([§17.2](#172-inviting-a-device)). Otherwise a new device could take
+the room that its own removal needs. Everything else a request adds to the list has a fixed
+size. This is no rule of [§8.2](#82-validity): a list with a longer name stays valid.
+
+**Limits:** an admin device can sign a version near the limit on purpose. It could stop
+everybody's sync before too ([§21](#21-security-considerations)). After it, a change that
+needs more room is refused, also a removal. The same can happen if an admin device with an
+app version from before the limit for names approves a request with a very long one. The
+number of ACL files in the folder is not limited, so many of them can still take much
+memory.
 
 `device_name` is optional. It is the name the person gave the device
 (e.g. "Laptop"), so people can tell their devices apart when one is lost.

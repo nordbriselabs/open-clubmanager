@@ -1459,6 +1459,7 @@
             "BAD_INVITE_CODE": "Diesen Einladungscode kennen wir nicht. Prüfe ihn oder frag nach einer neuen Einladung.",
             "BAD_RECOVERY_KIT": "Der Notfallschlüssel ist unvollständig oder enthält einen Tippfehler.",
             "KIT_MISMATCH": "Dieser Notfallschlüssel gehört zu einem anderen Verein.",
+            "NAME_TOO_LONG": "Dein Name oder der Name dieses Geräts ist zu lang. Es wurde nichts geändert. Bitte gib einen kürzeren Namen ein.",
             "ALREADY_IN_CLUB": "Auf diesem Gerät ist schon ein Verein eingerichtet. Mehrere Vereine werden noch nicht unterstützt.",
             "CREATION_PENDING": "Das Einrichten eines Vereins ist auf diesem Gerät nicht fertig geworden. Nimm es zuerst unter „Zusammenarbeit“ zurück. Deine Daten bleiben dabei erhalten.",
             "UNFINISHED_CLUB_IN_USE": "In dem angefangenen Ordner liegen Dateien, die nicht von diesem Gerät stammen. Deshalb wurde nichts zurückgenommen und nichts geändert. Prüfe, wer Zugriff auf den Ordner hat.",

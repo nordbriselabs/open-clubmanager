@@ -46,6 +46,19 @@ func TestMaxFileHoldsEveryClub(t *testing.T) {
 	if got := size(with) - before; got > 400 {
 		t.Errorf("a change of rights takes %d bytes, more than the derivation says", got)
 	}
+	// With 64 skipped epochs in every scope (club.maxSkippedEpochs).
+	for _, s := range db.Scopes {
+		with.KeyChecks[s] = append(with.KeyChecks[s], slices.Repeat([]string{hash}, 64)...)
+	}
+	if got := size(with) - before; got > 24<<10 {
+		t.Errorf("a change of rights with skipped epochs takes %d bytes, more than the derivation says", got)
+	}
+	// The names, with characters that JSON writes with six.
+	named := small.Clone()
+	named.Devices[0].Person, named.Devices[0].DeviceName = strings.Repeat("<", MaxName), strings.Repeat("&", MaxName)
+	if got := size(named) - before; got > 13<<10 {
+		t.Errorf("the names take %d bytes, more than the derivation says", got)
+	}
 
 	// Far more than any small club has: 1,000 removed devices with long names, and 5,000
 	// changes of rights in every scope. It stays below a third of the limit.

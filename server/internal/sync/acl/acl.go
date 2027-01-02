@@ -26,15 +26,36 @@ const aclType = "ocm.acl"
 // in full and is not valid.
 const (
 	// MaxFile is the size of the largest list. A version repeats all devices and epochs
-	// of the one before it. A device takes up to 1.5 KiB, and a change of rights up to
-	// 400 bytes for new epochs, both without the names and even if the device was removed
-	// with a cutoff in every scope. So thousands of changes fit: a club that got there
-	// would have gigabytes of older versions, which every device holds in memory.
+	// of the one before it. A device takes up to 1.5 KiB, even if it was removed with a
+	// cutoff in every scope, and its names (MaxName) up to 13 KiB more in JSON. A change
+	// of rights takes up to 400 bytes for new epochs. If somebody who can write to the
+	// folder occupies the next epochs each time, it skips up to 64 per scope, which takes
+	// up to 24 KiB. So thousands of changes fit, and hundreds under such an attack: a club
+	// that got there would have gigabytes of older versions, which every device holds in
+	// memory.
 	MaxFile = 16 << 20
 	// MaxSigFile is the size of the largest signature file. A signature has 86
 	// characters; white space around it is allowed (wire.Verify).
 	MaxSigFile = 4 << 10
 )
+
+// MaxName is the largest size in bytes of each name of a new device (Person and
+// DeviceName). Without it a device could be let in with a name that fills the list up to
+// MaxFile, and then no version could remove it. It is no rule of §8.2: a list from before
+// it with a longer name stays valid.
+const MaxName = 1 << 10
+
+// ErrNameTooLong is returned for a name of a new device larger than MaxName.
+var ErrNameTooLong = errors.New("acl: name too long")
+
+// CheckNames returns ErrNameTooLong if one of the names of a new device is too long.
+// Everything that puts a device into the list calls it.
+func CheckNames(person, deviceName string) error {
+	if n := max(len(person), len(deviceName)); n > MaxName {
+		return fmt.Errorf("%w: %d bytes, at most %d", ErrNameTooLong, n, MaxName)
+	}
+	return nil
+}
 
 // AuthorRoot is the author of ACL versions signed with the root key.
 const AuthorRoot = "root"

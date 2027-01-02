@@ -175,6 +175,9 @@ func CreateIn(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transp
 	if err := RequireNoClub(ctx, conn); err != nil {
 		return nil, nil, err
 	}
+	if err := acl.CheckNames(person, deviceName); err != nil {
+		return nil, nil, err
+	}
 	root, err := identity.Generate()
 	if err != nil {
 		return nil, nil, err
