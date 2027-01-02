@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
@@ -24,6 +26,43 @@ type SnapshotSpec struct {
 	ACLVersion uint64
 	HLC        hlc.Timestamp
 	Streams    map[string]segment.Frontier
+	// Limits are the sizes the file may have; tests lower them.
+	Limits segment.Limits
+}
+
+// ErrSnapshotTooLarge is every SnapshotTooLargeError.
+var ErrSnapshotTooLarge = errors.New("the area holds too much data for a snapshot")
+
+// SnapshotTooLargeError says that the state of a scope does not fit into a snapshot
+// (§11.2). Nothing was written. Size names which limit, with no data of the club; nil if
+// that was found out earlier.
+type SnapshotTooLargeError struct {
+	Scope db.Scope
+	Size  error
+}
+
+func (e *SnapshotTooLargeError) Error() string {
+	text := fmt.Sprintf("scope %s: %v", e.Scope, ErrSnapshotTooLarge)
+	if e.Size != nil {
+		text += fmt.Sprintf(" (%v)", e.Size)
+	}
+	return text
+}
+
+func (e *SnapshotTooLargeError) Unwrap() error { return ErrSnapshotTooLarge }
+
+// tooLarge turns a segment.ErrTooLarge into a SnapshotTooLargeError. Any other error stays.
+func tooLarge(scope db.Scope, err error) error {
+	if errors.Is(err, segment.ErrTooLarge) {
+		return &SnapshotTooLargeError{Scope: scope, Size: err}
+	}
+	return err
+}
+
+// CheckSnapshotSize returns a SnapshotTooLargeError if the plaintext of a snapshot of scope
+// (Snapshot.Encode) does not fit into a file.
+func CheckSnapshotSize(scope db.Scope, limits segment.Limits, plain []byte) error {
+	return tooLarge(scope, limits.CheckSize(plain))
 }
 
 // WriteSnapshot reads the state of a scope in tx, seals it into a snapshot
@@ -51,7 +90,8 @@ func WriteSnapshot(ctx context.Context, tx *sql.Tx, spec SnapshotSpec) (string, 
 // QueueSnapshot seals state into a snapshot file (§15.1) and queues it for
 // upload in tx, without recording it as the scope's base: a periodic
 // snapshot does not change the snapshot this device started from. It
-// returns the path and the complete-file hash.
+// returns the path and the complete-file hash, or a SnapshotTooLargeError if the
+// state does not fit into a file.
 func QueueSnapshot(ctx context.Context, tx *sql.Tx, spec SnapshotSpec, state *Snapshot) (string, string, error) {
 	plain, err := state.Encode()
 	if err != nil {
@@ -70,9 +110,9 @@ func QueueSnapshot(ctx context.Context, tx *sql.Tx, spec SnapshotSpec, state *Sn
 		Streams: streams, Epoch: spec.Epoch, ACLVersion: spec.ACLVersion, Schema: segment.SchemaVersion,
 		Nonce: nonce, HLC: spec.HLC.String(),
 	}
-	data, err := segment.Seal(hdr, nonce, plain, spec.Key, spec.Sign)
+	data, err := spec.Limits.Seal(hdr, nonce, plain, spec.Key, spec.Sign)
 	if err != nil {
-		return "", "", err
+		return "", "", tooLarge(spec.Scope, err)
 	}
 	path := layout.SnapshotPath(spec.Scope, spec.Epoch, hdr.HLC, spec.DeviceID)
 	hash := wire.Hash(data)

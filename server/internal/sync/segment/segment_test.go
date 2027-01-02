@@ -105,6 +105,45 @@ func TestLimitsAndFraming(t *testing.T) {
 	}
 }
 
+// Seal writes no file another device would refuse for its size, and CheckSize says so
+// before, for exactly the same content. Limits above those of §11.2 do not count.
+func TestSealRefusesTooLarge(t *testing.T) {
+	_, priv, key, h := fixture(t)
+	noise := make([]byte, 4000)
+	rand.Read(noise)
+	gz, err := Limits{}.compress(noise)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct := len(gz) + 16
+	for _, tc := range []struct {
+		name  string
+		lim   Limits
+		plain []byte
+		fits  bool
+	}{
+		{"plaintext at the limit", Limits{Plaintext: 4000}, noise, true},
+		{"plaintext beyond it", Limits{Plaintext: 3999}, noise, false},
+		{"ciphertext at the limit", Limits{Ciphertext: ct}, noise, true},
+		{"ciphertext beyond it", Limits{Ciphertext: ct - 1}, noise, false},
+		{"limits of the format", Limits{}, noise, true},
+		{"beyond the plaintext of the format", Limits{Plaintext: 2 * MaxPlaintext}, make([]byte, MaxPlaintext+1), false},
+	} {
+		if err := tc.lim.CheckSize(tc.plain); errors.Is(err, ErrTooLarge) == tc.fits || (err == nil) != tc.fits {
+			t.Errorf("%s: CheckSize: %v", tc.name, err)
+		}
+		raw, err := tc.lim.Seal(h, h.Nonce, tc.plain, key, priv)
+		if errors.Is(err, ErrTooLarge) == tc.fits || (err == nil) != tc.fits || (raw != nil) != tc.fits {
+			t.Errorf("%s: Seal: %v", tc.name, err)
+		}
+	}
+	big := h
+	big.ClubID = strings.Repeat("c", MaxHeader)
+	if _, err := Seal(big, h.Nonce, nil, key, priv); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("header: %v", err)
+	}
+}
+
 func TestHeaderStrict(t *testing.T) {
 	for name, hdr := range map[string]string{
 		"unknown field":  `{"club_id":"c","device_id":"` + device + `","scope":"finance","seq":1,"prev":null,"epoch":1,"acl_version":1,"schema":1,"nonce":"x","hlc_min":"0000019a1b2c-0001","hlc_max":"0000019a1b2c-0001","extra":1}`,

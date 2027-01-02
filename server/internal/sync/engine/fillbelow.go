@@ -416,6 +416,10 @@ func (e *Engine) fillIn(ctx context.Context, tx *sql.Tx, s db.Scope, segs []*che
 	if err := a.Finish(); err != nil {
 		return err
 	}
+	// The positions do not show these changes.
+	if err := forgetOversize(ctx, tx, s); err != nil {
+		return err
+	}
 	// Without own segments the stream has no row yet.
 	_, err := tx.ExecContext(ctx, `INSERT INTO sync_streams (device_id, scope, seq, snapshot_owed) VALUES (?, ?, 0, 1)
 		ON CONFLICT (device_id, scope) DO UPDATE SET snapshot_owed = 1`, e.self(), s)

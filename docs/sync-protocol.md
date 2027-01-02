@@ -1310,7 +1310,8 @@ names the scope:
 |---|---|
 | `SNAPSHOT_GAP` | A segment file the new device needs is missing, and the device cannot write a snapshot that closes the gap. Names the first missing file, and the device that vouches for the position if that is a single other one |
 | `SNAPSHOT_SEGMENT_MISMATCH` | The newest snapshot is not checkable ([§15.1](#151-snapshots)), and the device has no usable one of its own and cannot write one now, or that one would not reach the floors. The message says that the missing file has to come back or another admin device approve. The same code stands for a segment file that does not match the newest snapshot |
-| `SCOPE_NOT_STARTED` | The device has no starting state of the scope, its state there was never verified ([§15.1](#151-snapshots)), its base has to be checked, an own floor is open, own segments are missing, or it owes a snapshot ("Snapshot owed" below) it cannot write or upload now |
+| `SCOPE_NOT_STARTED` | The device has no starting state of the scope, its state there was never verified ([§15.1](#151-snapshots)), its base has to be checked, an own floor is open, own segments are missing, or it owes a snapshot ("Snapshot owed" below) it cannot write or upload now, for another reason than its size |
+| `SNAPSHOT_TOO_LARGE` | The device has to write a snapshot of the scope first, also an owed one, and its state is too large for one ([§15.1](#151-snapshots), "Scopes too large for a snapshot") |
 
 The device checks all scopes before it writes a snapshot for any of them. It also checks
 whether it could write one, and whether that one, also an owed one, would be a start. So
@@ -1603,7 +1604,8 @@ reads them back:
   when the app stopped in between, the scope counts as owed as well. Before the
   device names a snapshot of the scope in an enrollment checkpoint, it MUST
   upload such a waiting file, and write and upload an owed snapshot. If it
-  cannot, the approval fails before anything is written (`SCOPE_NOT_STARTED`),
+  cannot, the approval fails before anything is written (`SCOPE_NOT_STARTED`, or
+  `SNAPSHOT_TOO_LARGE` if the state is too large for a snapshot),
   for as long as that lasts: a device that cannot write a snapshot of the scope
   (a stream of the scope waits or is quarantined, a rebuild is pending, or
   another condition of [§15.1](#151-snapshots)) admits no device that may read
@@ -3096,6 +3098,43 @@ prevents duplicates whenever it can see them.
   as no join checkpoint names a periodic snapshot, a joining device still
   starts from the oldest valid snapshot per "Choice of snapshot"; periodic
   snapshots do not yet shorten a join.
+- **Scopes too large for a snapshot.** *(Added with #533, without a new format or
+  protocol version.)* A snapshot beyond one of the limits of
+  [§11.2](#112-encryption) would be invalid for every device, so a device MUST NOT
+  write one.
+  - If the state of a due scope does not fit, the device writes and uploads nothing
+    for it and goes on with the other scopes. The sync run is no failure. Only the
+    size is passed over like this: an error of the database still ends the run.
+  - Nothing counts as if the snapshot were written: an owed one
+    ([§8.4](#84-rollback-protection)) stays owed, and the scope stays due.
+  - Finding out the size takes reading and compressing the whole state. So the device
+    remembers the try (`sync_scopes`, [§20](#20-local-state)) and repeats it only after
+    7 days, once more than 1,000 further segments were accepted, or once a further row was
+    erased for good. What counts is the state from before the try, so an erasure made
+    meanwhile is a further one. It also tries again after a rebuild of the scope, and after
+    changes below its positions were applied: own ones read back
+    ([§8.4](#84-rollback-protection)) or ones of others that were missing.
+  - An erasure always makes the state smaller, a deleted row stays as a tombstone. A single
+    other change can make it much smaller too, for example one that empties a very long
+    field. The device does not tell that apart from other changes, so the periodic snapshot
+    may then wait for one of the thresholds above.
+  - The status names the scope with the fixed reason `too_large`, until the scope has a
+    snapshot or needs none, for example because another admin device wrote one. While the
+    enrollment checkpoint of an admitted device that may read the scope is still to be
+    written, the scope may need one even if none is due. The API does not pass the status on
+    yet (#530).
+  - An approval that needs a new snapshot of the scope to pin
+    ([§17.2](#172-inviting-a-device)) is refused with the scope and the reason
+    (`SNAPSHOT_TOO_LARGE`), before anything is written. The device remembers this try as
+    well. So an interrupted approval, which goes on with every sync, reads the state again
+    only once anything in the scope changed, or after 7 days. If a
+    valid snapshot in the folder is enough, devices are admitted as before.
+  - A removal writes no snapshot itself ("Replacement after a revocation" below). If the
+    removed device wrote the newest one, the scope has no usable snapshot until it fits
+    again or another valid one is there.
+  - Creating a club from such a database fails as a whole
+    ([§15.4](#154-initial-snapshot)).
+  - Larger snapshots need a new format (#534).
 - **Streams held by a lost ACL branch.** *(Added with #522, without a new
   format or protocol version: it changes only when a device writes a snapshot,
   not what a snapshot may hold or how it is checked.)* A stream that is
@@ -3439,6 +3478,11 @@ later HLC is greater than `G`.
 
 A club created on an empty database still writes the (empty) initial
 snapshots, so joining devices always find one.
+
+If a scope is too large for a snapshot ([§11.2](#112-encryption)), creating the club
+fails, and the error names the scope. The local data and database stay as they were, and
+there is no club. The files written before (`club.json`, keys, ACL version 1) stay in
+their subfolder unused, as after any creation that stops there.
 
 If creating the club stopped halfway and was undone ([§17.1](#171-creating-a-club)),
 the next creation runs the same steps again. Columns that got a clock from the
@@ -4540,6 +4584,10 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_unfinished_clubs` | Clubs this device began to create and that are not confirmed: `club_id` and the folder, if known ([§17.1](#171-creating-a-club)). Noted before the first file is written, removed once the club is confirmed, which stores this folder as the storage location |
 | *(planned)* first-seen times of snapshots | Per snapshot file: when this device first listed it, for the age of a compaction base ([§15.2](#152-compaction)) |
 
+`sync_scopes` also holds when this device last found the state of a scope too large for a
+snapshot, and the number of segments accepted and rows erased for good by then
+([§15.1](#151-snapshots), "Scopes too large for a snapshot"); empty if it did not.
+
 Local writes go through the store package. In the same transaction as the
 data change, it writes the field clocks and the ops to `sync_outbox`.
 
@@ -4552,7 +4600,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Same, with write access | Can delete files, block a stream by pre-creating an invalid file at its next immutable path, or corrupt/withhold data | Signatures and hash chains detect altered files. Missing sequence numbers are detected when a later sequence or checkpoint exists; deletion of a stream's last file cannot be detected from the share alone. A blocked stream requires device replacement and recovery of unsent local operations ([§17.4](#174-revoking-a-device)). Devices keep local copies only of scopes they can read; keep independent backups. |
 | Network attacker on WebDAV | Could steal credentials or impersonate the WebDAV server over an unprotected connection | HTTPS with certificate and hostname validation is mandatory; reject downgrade redirects and do not forward credentials across origins ([§18.3](#183-webdavtransport)). |
 | Member with a role | Can exfiltrate data in readable scopes and create valid changes in `rw` scopes | This is intended authority. Signatures provide attribution, not truthfulness; revocation cannot erase data already copied. |
-| Authorized writer sends a value the tables refuse (by mistake or on purpose) | Could abort every sync of all readers of the scope, so that nothing after it arrives | Values are checked before anything is applied, by fixed rules of the schema version; only the author's stream of that scope is quarantined, with device and scope but no value in the status ([§13.2](#132-verification), "Values"). Residual risk: a device that had gone past such a segment with an older app, because its value lost, keeps its position. If it is an admin device, the difference spreads in two ways: its snapshots are valid, and their frontier includes the segment, so new devices that start from one are past it as well; and if it revokes the author, the cutoff may include the segment. Devices that refuse the segment stay behind in that stream. Other ways for an authorized writer or admin to stop everybody's sync existed before and are not closed by this rule: a segment that touches more rows than one query of the uniqueness check can name ([§14.2](#142-unique-values)), clock epochs in an admin's snapshot beyond what SQLite can store, and a scope whose state exceeds the 64 MiB of a snapshot's plaintext ([§11.2](#112-encryption)), at which writing periodic snapshots fails. |
+| Authorized writer sends a value the tables refuse (by mistake or on purpose) | Could abort every sync of all readers of the scope, so that nothing after it arrives | Values are checked before anything is applied, by fixed rules of the schema version; only the author's stream of that scope is quarantined, with device and scope but no value in the status ([§13.2](#132-verification), "Values"). Residual risk: a device that had gone past such a segment with an older app, because its value lost, keeps its position. If it is an admin device, the difference spreads in two ways: its snapshots are valid, and their frontier includes the segment, so new devices that start from one are past it as well; and if it revokes the author, the cutoff may include the segment. Devices that refuse the segment stay behind in that stream. Other ways for an authorized writer or admin to stop everybody's sync existed before and are not closed by this rule: a segment that touches more rows than one query of the uniqueness check can name ([§14.2](#142-unique-values)), and clock epochs in an admin's snapshot beyond what SQLite can store. A scope whose state is made too large for a snapshot ([§11.2](#112-encryption)) stops no sync any more *(since #533)*, but gets no new snapshot ([§15.1](#151-snapshots), "Scopes too large for a snapshot"). |
 | Member writes segments without the right to | Accepted, they would change data the club did not allow it to change; refused for good, they would stop the device's stream and with it snapshots of the scope | They are void ([§13.2](#132-verification)): never applied, also if the device gets the right later, because they name a version without it. A segment counts only by its own signature, version, epoch and key; no device can claim that its segments stem from a lost branch. The stream goes on, and admin devices warn with the device's name, so that it can be revoked. Many such segments cost one check each and one entry per run. Someone with folder access but without the device's key can make no segment void, only invalid. |
 | Admin signs a snapshot with effects of void segments | Could bring changes without authority back | A frontier at a void segment is invalid; otherwise the replay differs or is not possible, and the snapshot is not used. Two unproven snapshots do not confirm each other ([§15.1](#151-snapshots)). A device takes its own snapshots without a replay only by its local record of path and hash, which no file in the folder can change. A joining device trusts the snapshot its checkpoint pins, which the approving device checked. |
 | Revoked device | Keeps what it already had | Cannot be prevented. It gets no key of the epochs its revocation starts, not through key copies either ([§9](#9-scope-keys-and-epochs)), and its later writes are rejected (cutoff). Limit: an admin that can delete files may withhold its revocation from a device. That device still counts the revoked one as a reader ([§8.3](#83-concurrent-acl-edits), "Memory"). A change made there gives it the keys of the epochs that change starts. If the recovery kit is used there, which the revoked admin can provoke with a fork, it also gets the key of the epoch its revocation started and reads at once what was written since. The same happens on any device if the person chooses the revoked admin's branch there. So use the kit on a device that made or knows the revocation, check the list of devices there first, and choose a branch that does not list the revoked device as active ([§17.5](#175-recovery)). |

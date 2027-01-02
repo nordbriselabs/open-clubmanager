@@ -253,6 +253,7 @@ interface ErrorBody {
     unknownScopes?: string[];
     unreadableScopes?: string[];
     stoppedScopes?: string[];
+    tooLargeScope?: string;
 }
 
 export interface ClubRole {
@@ -279,11 +280,12 @@ export class CollaborationError extends Error {
      * recovering failed after the local data was cleared, or may have been.
      * `undoCopy`: with any code, the file name of the unencrypted copy that stays next to the database, if it is
      * not known whether an unfinished club was undone.
+     * `tooLargeScope`: with SNAPSHOT_TOO_LARGE, the area that holds too much data.
      */
     constructor(
         public code: string, message: string, public aclFork?: AccessListFork, public loss?: RevokeLoss,
         public folderEntry?: string, public keyHolders?: KeyHolder[], public localDataCopy?: string,
-        public undoCopy?: string,
+        public undoCopy?: string, public tooLargeScope?: string,
     ) {
         super(message);
     }
@@ -301,7 +303,7 @@ async function call<T>(fn: () => Promise<{ data: T }>): Promise<T> {
     } catch (e) {
         if (axios.isAxiosError(e)) {
             const data = e.response?.data as ErrorBody | undefined;
-            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data, data?.folderEntry, data?.keyHolders, data?.localDataCopy, data?.undoCopy);
+            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data, data?.folderEntry, data?.keyHolders, data?.localDataCopy, data?.undoCopy, data?.tooLargeScope);
         }
         throw e;
     }

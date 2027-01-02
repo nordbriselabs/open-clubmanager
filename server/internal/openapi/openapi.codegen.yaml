@@ -138,6 +138,11 @@ components:
             verified several times or contradict each other. Syncing here does
             not help either.
           items: { type: string }
+        tooLargeScope:
+          type: string
+          description: |
+            With `SNAPSHOT_TOO_LARGE`: the data area (docs/sync-protocol.md §4.1)
+            that holds too much data to be handed to other devices.
         devicesWithoutRole:
           type: array
           description: |
@@ -4357,7 +4362,10 @@ paths:
         `CLUB_EXISTS`: the folder already holds a club. 409
         `CLUB_CREATE_NOT_AVAILABLE`: members were erased on this device and
         this app version does not apply purges yet, so devices could not join
-        a club made from this database; nothing is written. The club is not
+        a club made from this database; nothing is written. 409
+        `SNAPSHOT_TOO_LARGE`: the data area `tooLargeScope` holds too much data
+        for its first snapshot; the local data is unchanged and there is no
+        club, but unused files stay in the folder. The club is not
         in use until `POST /collaboration/club/confirm`; the mode is
         `creating` until then.
       operationId: createCollaborationClub

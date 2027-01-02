@@ -243,7 +243,11 @@ func readBackIn(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
 		return err
 	}
 	// The state changes and the positions do not: a snapshot this device
-	// wrote at them lacks these changes (owedSnapshot).
+	// wrote at them lacks these changes (owedSnapshot), and one that was too large
+	// may fit now.
+	if err := forgetOversize(ctx, tx, s); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_owed = 1 WHERE device_id = ? AND scope = ? AND snapshot_owed = 0`, c.hdr.DeviceID, s)
 	return err
 }

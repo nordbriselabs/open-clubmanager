@@ -72,9 +72,10 @@ export function useErrorText(): (e: unknown) => string {
     const { t, i18n } = useTranslation();
     const lockedText = useLockedText();
     const keyHolderNames = useKeyHolderNames();
+    const scopeNames = useScopeNames();
     const collaborationText = (e: CollaborationError) => {
         const key = `collaboration.errors.${e.code}`;
-        if (i18n.exists(key)) return t(key, { entry: e.folderEntry });
+        if (i18n.exists(key)) return t(key, { entry: e.folderEntry, area: e.tooLargeScope ? scopeNames([e.tooLargeScope]) : undefined });
         return t('collaboration.errors.default', { message: e.message });
     };
     return (e: unknown) => {

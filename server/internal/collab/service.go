@@ -767,6 +767,10 @@ type Status struct {
 	// as of the last sync (ADR 0015, section 2). It is no warning. The API does not pass it
 	// on yet (#999).
 	Bases []engine.BaseNotice
+	// SkippedSnapshots lists the areas that need a snapshot this device could not write,
+	// with a fixed reason. It comes from the database, so also right after a start. The API
+	// does not pass it on yet (#530).
+	SkippedSnapshots []engine.SkippedSnapshot
 	// Purges lists every purge this device applied, newest first; entries
 	// carry a warning on admin devices only (ADR 0004 section 2.1).
 	Purges []engine.PurgeEntry
@@ -924,6 +928,9 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		}
 	}
 	if st.Unsent, err = engine.UnsentAreas(ctx, conn, head, s.dev.ID); err != nil {
+		return nil, err
+	}
+	if st.SkippedSnapshots, err = engine.SkippedSnapshots(ctx, conn, head, s.dev.ID); err != nil {
 		return nil, err
 	}
 	if st.Undone, err = engine.UndonePurges(ctx, conn, s.club.Chain(), s.dev.ID); err != nil {
