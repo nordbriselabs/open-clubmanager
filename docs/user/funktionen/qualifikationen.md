@@ -26,7 +26,7 @@ Steht bei einem Typ **ungültig**, hat ein anderes Gerät eine Gültigkeit gespe
 
 ## Qualifikation erfassen
 
-Klicke auf **Qualifikation erfassen**, wähle Mitglied und Typ und gib das Ausstellungsdatum ein. Das Ablaufdatum wird aus der Gültigkeit berechnet; du kannst es überschreiben.
+Klicke auf **Qualifikation erfassen**, wähle Mitglied und Typ und gib das Ausstellungsdatum ein. Das Ablaufdatum wird aus der Gültigkeit berechnet; du kannst es überschreiben. Es darf nicht vor dem Ausstellungsdatum liegen. Wechselst du von einem Typ mit **ungültiger** Gültigkeit zu einem anderen, leert die App das Ablaufdatum.
 
 Der **Status** zeigt: **Gültig**, **Läuft bald ab** oder **Abgelaufen**. Bald ablaufende Qualifikationen erscheinen auch auf der [Übersicht](dashboard.md).
 

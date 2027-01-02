@@ -277,8 +277,9 @@ export default function Qualifications() {
             )}
             {addOpen && (
                 <AddDialog types={types} onClose={() => setAddOpen(false)} onSave={async (memberId, data) => {
+                    await createQualification(memberId, data);
                     setAddOpen(false);
-                    await run(() => createQualification(memberId, data));
+                    void reload(); // reports its own failure
                 }} />
             )}
             {editType && (
@@ -342,6 +343,7 @@ function RuleDialog({ types, onClose, onSave }: {
 function AddDialog({ types, onClose, onSave }: {
     types: QualificationType[];
     onClose: () => void;
+    /** Closes the dialog once saved; rejects if saving failed. */
     onSave: (memberId: string, data: { typeId: string; issuedDate: string; expiryDate?: string; note?: string }) => Promise<void>;
 }) {
     const { t } = useTranslation();
@@ -351,14 +353,47 @@ function AddDialog({ types, onClose, onSave }: {
     const [issued, setIssued] = useState(isoDate(new Date()));
     const [expiry, setExpiry] = useState('');
     const [note, setNote] = useState('');
+    const [expiryKey, setExpiryKey] = useState(0);
+    const [saving, setSaving] = useState(false);
+    const [failed, setFailed] = useState(false);
+    const issuedLabel = type?.inspectionOnly ? t('qualifications.inspectedOn') : t('qualifications.columns.issued');
     // The server cannot calculate the date from an invalid validity.
     const expiryRequired = !!type?.validityInvalid;
+    // Both are YYYY-MM-DD. The same day is allowed, as in the server.
+    const expiryTooEarly = !!issued && !!expiry && expiry < issued;
     let expiryHint: string | undefined;
-    if (expiryRequired) expiryHint = t('qualifications.expiryRequired');
+    if (expiryTooEarly) expiryHint = t('qualifications.expiryTooEarly', { field: issuedLabel });
+    else if (expiryRequired) expiryHint = t('qualifications.expiryRequired');
     else if (type?.validityMonths) expiryHint = t('qualifications.expiryHint', { count: type.validityMonths });
 
+    const changeType = (next: QualificationType | null) => {
+        // The date was only needed for the invalid validity. Kept, it would
+        // replace the one the server calculates for the next type.
+        if (type?.validityInvalid) {
+            setExpiry('');
+            // A new field: a half-typed date has the value '' already and would stay visible.
+            setExpiryKey((key) => key + 1);
+        }
+        setType(next);
+    };
+
+    const save = async () => {
+        if (!member || !type) return;
+        setSaving(true);
+        setFailed(false);
+        try {
+            await onSave(member.id, {
+                typeId: type.id, issuedDate: issued, expiryDate: expiry || undefined,
+                note: type.inspectionOnly ? undefined : note.trim() || undefined,
+            });
+        } catch {
+            setFailed(true);
+            setSaving(false);
+        }
+    };
+
     return (
-        <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+        <Dialog open onClose={saving ? undefined : onClose} fullWidth maxWidth="sm">
             <DialogTitle>{t('qualifications.add')}</DialogTitle>
             <DialogContent>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
@@ -366,26 +401,24 @@ function AddDialog({ types, onClose, onSave }: {
                     <Autocomplete options={members} value={member} onChange={(_e, v) => setMember(v)}
                                   getOptionLabel={(m) => `${m.firstName} ${m.lastName} (${m.number})`}
                                   renderInput={(p) => <TextField {...p} label={t('qualifications.columns.member')} autoFocus />} />
-                    <Autocomplete options={types} value={type} onChange={(_e, v) => setType(v)} getOptionLabel={(ty) => ty.name}
+                    <Autocomplete options={types} value={type} onChange={(_e, v) => changeType(v)} getOptionLabel={(ty) => ty.name}
                                   renderInput={(p) => <TextField {...p} label={t('qualifications.columns.type')} />} />
                     <TextField type="date" value={issued} onChange={(e) => setIssued(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}
-                               label={type?.inspectionOnly ? t('qualifications.inspectedOn') : t('qualifications.columns.issued')} />
-                    <TextField type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}
-                               label={t('qualifications.columns.expiry')} required={expiryRequired} helperText={expiryHint} />
+                               label={issuedLabel} />
+                    <TextField key={expiryKey} type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}
+                               label={t('qualifications.columns.expiry')} required={expiryRequired} error={expiryTooEarly} helperText={expiryHint} />
                     {type?.inspectionOnly ? (
                         <Typography variant="body2" color="text.secondary">{t('qualifications.inspectionHint')}</Typography>
                     ) : (
                         <TextField multiline minRows={2} label={t('qualifications.columns.note')} value={note} onChange={(e) => setNote(e.target.value)} />
                     )}
+                    {failed && <Alert severity="error">{t('qualifications.saveFailed')}</Alert>}
                 </Box>
             </DialogContent>
             <DialogActions>
-                <Button onClick={onClose}>{t('buttons.abort')}</Button>
-                <Button variant="contained" disabled={!member || !type || !issued || (expiryRequired && !expiry)}
-                        onClick={() => member && type && onSave(member.id, {
-                            typeId: type.id, issuedDate: issued, expiryDate: expiry || undefined,
-                            note: type.inspectionOnly ? undefined : note.trim() || undefined,
-                        })}>
+                <Button onClick={onClose} disabled={saving}>{t('buttons.abort')}</Button>
+                <Button variant="contained" onClick={() => void save()}
+                        disabled={saving || !member || !type || !issued || (expiryRequired && !expiry) || expiryTooEarly}>
                     {t('buttons.save')}
                 </Button>
             </DialogActions>

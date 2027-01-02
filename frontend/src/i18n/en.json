@@ -1607,6 +1607,7 @@
         "invalidValidity": "invalid",
         "invalidValidityHint": "Another device stored an invalid validity. It stays until you save a number from 1 to 1200 here. If the qualification should not expire, save a number first and then empty the field.",
         "expiryRequired": "Please enter a date: an invalid validity is stored for this type, so the expiry date cannot be calculated.",
+        "expiryTooEarly": "The expiry date is before the date in the field “{{field}}”.",
         "inspectionOnly": "Store inspection date only",
         "inspectionHint": "New entries of this type store only the date of inspection, no note (§ 72a SGB VIII).",
         "notes": {
