@@ -281,24 +281,28 @@ others, and going on after a refused candidate, for a scope with an entry.
 that is complete or can be completed, without an entry and in the search for one with an entry.
 
 - **What only the open one holds.** The preferred one is not used if it does not get to the
-  positions of the open ones it is taken instead of, by its own and by the segments in the folder.
-  Otherwise a change would be lost whose segment is gone, and without any notice if it was the last
-  one of its stream. Positions do not count that the device of the stream did not sign, or that do
-  not lead to the cutoff of a removed device. With a missing segment this is rare: the preferred
-  one then has to be remembered as complete, or as one that can be completed. The positions of a
-  complete one that was passed over for this count as well. **Limit:** a manipulated admin device
+  positions of all snapshots passed over before it, by its own and by the segments in the folder,
+  whether these are open, known to lack a change whose segment is gone, or complete. Otherwise a
+  change would be lost whose segment is gone, and without any notice if it was the last one of its
+  stream. Positions do not count that the device of the stream did not sign, or that do not lead to
+  the cutoff of a removed device. With a missing segment this is rare: the preferred one then has to
+  be remembered as complete, or as one that can be completed. **Limit:** a manipulated admin device
   can back-date an open snapshot that names a position without a file. No complete candidate gets
   there, so none is preferred. If that snapshot also leaves out a stream, the others do not cover it
   nor it them, so nothing compares them. The scope then starts with its values, and only the notice
-  is left, as before for the oldest snapshot.
+  is left, as before for the oldest snapshot. If the only other open one was replaced, such a
+  made-up position can also keep a scope without an entry waiting without a warning, until that
+  snapshot leaves the folder. Naming the file comes with #999.
 - It also has to hold what each older one it covers holds, as any base after one that was passed
   over. If it does not, a start without an entry ends with the contradiction. In a search with an
   entry the open one is used that was accepted before.
-- **Without an entry, if all are open:** the one that is used has to cover each replaced one left out
-  before it, as in a search, and to get to the positions of all before it, also of complete ones that
-  did not get to those of an open one. If no snapshot can be
-  used, the scope waits, and the status says so without a warning. Floors do not exist here, and the
-  void segments are judged as before.
+- **Without an entry, if all are open:** the one that is used has to cover each replaced open one left
+  out before it, as in a search, and to get to the positions of all before it. For a complete one that
+  did not get to those of an open one, the latter is enough, also if it was replaced. If no snapshot
+  can be used, the scope waits, and the status says so without a warning. Floors do not exist here,
+  and the void segments are judged as before. **Limit:** if two honest admin devices write snapshots
+  over the same missing segment, each before it has read the last segment of the other, the newest of
+  each covers no replaced one of the other. The scope then waits until one snapshot covers both.
 - **Not changed:** the oldest snapshot that lacks nothing is used without a comparison, also if a
   segment after it is missing (#505). The scope is incomplete then. A rebuild does not prefer a
   complete candidate yet.

@@ -183,7 +183,7 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 	if err != nil {
 		return nil, nil, err
 	}
-	var passed []snapshotFile
+	var passed []passedFile
 	for _, c := range cands {
 		b, err := e.startCandidate(ctx, chain, c)
 		if err != nil {
@@ -195,7 +195,7 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 		if ok, err := search.lacksNothing(ctx, b); err != nil {
 			return nil, nil, err
 		} else if !ok {
-			passed = append(passed, c)
+			passed = append(passed, passedFile{c, false})
 			search.pass(c, b)
 			continue
 		}
@@ -206,7 +206,7 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 			return nil, nil, err
 		} else if !ok {
 			// It may hold what none of the others does, too.
-			passed = append(passed, c)
+			passed = append(passed, passedFile{c, true})
 			search.pass(c, b)
 			continue
 		}
@@ -225,25 +225,38 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 	return e.findOpen(ctx, chain, s, cands, passed)
 }
 
-// findOpen is findSnapshot if none of cands can be used that lacks nothing. passed are the
-// others among them, oldest first. Those whose author wrote a newer one that covers them are
-// no start. The oldest of the rest is used if no valid snapshot contradicts it (compareOpen).
-// If one does, nobody can tell which of the two is wrong, and the scope does not start. The
-// one that is used has to cover those left out before it, as otherwise nobody compared it with
-// them, and to get to the positions of all before it, also of those that lack nothing and did
-// not get to the positions of an open one.
-func (e *Engine) findOpen(ctx context.Context, chain []*acl.Version, s db.Scope, cands, passed []snapshotFile) (*base, *ScopeStart, error) {
+// passedFile is a snapshot findSnapshot passed over. lacksNothing: it is complete or can be
+// completed, but did not get to the positions of an older one passed over.
+type passedFile struct {
+	snapshotFile
+	lacksNothing bool
+}
+
+// findOpen is findSnapshot if none of cands can be used that lacks nothing. passed are those
+// passed over, oldest first. Open ones whose author wrote a newer one that covers them are no
+// start. The oldest of the other open ones is used if no valid snapshot contradicts it
+// (compareOpen). If one does, nobody can tell which of the two is wrong, and the scope does not
+// start. The one that is used has to cover the open ones left out before it, as otherwise
+// nobody compared it with them, and to get to the positions of all before it. For one that
+// lacks nothing that is enough, whether or not its author replaced it: what it holds is in the
+// segments up to there, and if one of them is gone, the notice about the open one says so.
+func (e *Engine) findOpen(ctx context.Context, chain []*acl.Version, s db.Scope, cands []snapshotFile, passed []passedFile) (*base, *ScopeStart, error) {
 	search, err := e.newOpenSearch(ctx, chain, s)
 	if err != nil {
 		return nil, nil, err
 	}
 	var left []map[string]segment.Frontier
-	for _, c := range passed {
+	for _, p := range passed {
+		c := p.snapshotFile
 		b, err := e.startCandidate(ctx, chain, c)
 		if err != nil {
 			return nil, nil, err
 		}
 		if b == nil {
+			continue
+		}
+		if p.lacksNothing {
+			search.pass(c, b)
 			continue
 		}
 		if over, err := e.replaced(ctx, chain, s, b, cands, nil); err != nil {
@@ -292,25 +305,25 @@ func contradicted(s db.Scope, b *base, others openComparison) *ScopeStart {
 	return st
 }
 
-// finalAfter returns the first of cands that searchBase takes on joining instead of the open
-// snapshot b it found: one that lacks nothing or can be completed, meets the same rules,
-// contradicts none it covers and gets to the positions of b and of each one that lacks nothing
-// and was passed over here before it. cands are those after b, over the
-// ones passed over for a contradiction, and replacement and minHLC those of searchBase. It
-// returns nil if there is none: then b is used, as nothing speaks against it. So nothing is
-// reported about the others. With the snapshot it returns the older ones that contradict a
-// floor.
-func (e *Engine) finalAfter(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, b *base, cands []snapshotFile, over []passedOver, replacement bool, minHLC string) (*base, []FloorConflict, error) {
+// finalAfter returns the first snapshot that searchBase takes on joining instead of the open
+// one b it found at index at of cands: a later one that lacks nothing or can be completed,
+// meets the same rules, contradicts none it covers and gets to the positions of all before it,
+// whether or not they could be used. Otherwise nothing would say that it may lack a change only
+// they hold, as b does by being open. over are the ones passed over for a contradiction, and
+// replacement and minHLC those of searchBase. It returns nil if there is none: then b is used,
+// as nothing speaks against it. So nothing is reported about the others. With the snapshot it
+// returns the older ones that contradict a floor.
+func (e *Engine) finalAfter(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, b *base, cands []snapshotFile, at int, over []passedOver, replacement bool, minHLC string) (*base, []FloorConflict, error) {
 	search, err := e.newOpenSearch(ctx, chain, s)
 	if err != nil {
 		return nil, nil, err
 	}
-	search.pass(snapshotFile{path: b.path}, b)
+	search.pass(cands[at], b)
 	if _, err := search.lacksNothing(ctx, b); err != nil { // notes what is missing
 		return nil, nil, err
 	}
-	for _, c := range cands {
-		if (sc.Snapshot != nil && c.path == sc.Snapshot.Path) || (replacement && c.en.HLC < minHLC) {
+	for i, c := range cands {
+		if i == at || (sc.Snapshot != nil && c.path == sc.Snapshot.Path) || (replacement && c.en.HLC < minHLC) {
 			continue
 		}
 		n, err := e.startCandidate(ctx, chain, c)
@@ -320,9 +333,14 @@ func (e *Engine) finalAfter(ctx context.Context, chain []*acl.Version, cp *check
 		if n == nil || floorConflict(n.hdr.Streams, sc.Frontiers) {
 			continue
 		}
+		if i < at { // searchBase could not use it
+			search.pass(c, n)
+			continue
+		}
 		if ok, err := search.lacksNothing(ctx, n); err != nil {
 			return nil, nil, err
 		} else if !ok {
+			search.pass(c, n)
 			continue
 		}
 		ok := usable(n.hdr.Streams, search.segs) &&

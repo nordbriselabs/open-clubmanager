@@ -928,7 +928,7 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			continue
 		}
 		if need == nil && b.completion != nil && !b.completion.found.final() {
-			better, conflicts, err := e.finalAfter(ctx, chain, cp, s, sc, b, cands[i+1:], over, replacement, minHLC)
+			better, conflicts, err := e.finalAfter(ctx, chain, cp, s, sc, b, cands, i, over, replacement, minHLC)
 			if err != nil {
 				return nil, behind, err
 			}

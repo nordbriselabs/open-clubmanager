@@ -2889,18 +2889,18 @@ prevents duplicates whenever it can see them.
   *(Since #998, for a start that searches for a snapshot: without an entry, for a replacement
   or for `kind: "streams"`:)* A candidate that is complete, or that can be completed, is
   preferred to an older open one.
-  - It MUST then get to every position the open ones name that it is used instead of: by its
-    own positions, or by verified segments in the folder from there on. Otherwise a change
-    would be lost whose segment is gone. A position does not count if the device of the stream
-    did not sign that file, or if it does not lead on to the cutoff of a removed device. The
-    positions of a complete one that was passed over for this count in the same way.
+  - It MUST then get to every position that the valid snapshots passed over before it name,
+    also complete ones: by its own positions, or by verified segments in the folder from there
+    on. Otherwise a change would be lost whose segment is gone. A position does not count if
+    the device of the stream did not sign that file, or if it does not lead on to the cutoff of
+    a removed device.
   - It MUST hold everything that each valid snapshot it covers holds, as above.
   - **Without an entry** the oldest valid snapshot that is complete or can be completed is used,
     with the changes it lacks loaded in the same transaction. If it contradicts an older one
     after an open one was passed over, the scope does not start, with the security warning
     above. If all are open, those replaced by their author are left out, and the oldest of the
     rest is used if it meets the rules for an open base above. It also has to cover each
-    replaced one before it, and to get to the positions of all before it. If one contradicts it,
+    replaced open one before it, and to get to the positions of all before it. If one contradicts it,
     the scope does not start, with the same warning. If there are valid snapshots and none can
     be used for another reason, the scope waits, and the report says so without a warning.
 

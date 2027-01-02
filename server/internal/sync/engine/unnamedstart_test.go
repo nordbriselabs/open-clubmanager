@@ -317,6 +317,78 @@ func TestUnnamedStartFromOneRememberedToLack(t *testing.T) {
 	c.wantBase(e, e.sync(), x2, 1, 2, 3)
 }
 
+// twoOfA lets a write two segments with a member each that r does not receive, and returns
+// their positions and the ids of the members.
+func (c *voidClub) twoOfA() (at [2]segment.Frontier, ids [2]string) {
+	c.t.Helper()
+	for i := range at {
+		ids[i] = c.a.member(50+i, "Of", "A").ID
+		c.a.sync()
+		if at[i] = c.a.frontiers(core)[c.a.dev.ID]; at[i].Seq != uint64(i+1) {
+			c.t.Fatalf("a stands at %+v", at[i])
+		}
+	}
+	c.noneBy(c.a)
+	return at, ids
+}
+
+// sealsAt lets n write a snapshot that names segment seq of w and the position of a.
+func (c *voidClub) sealsAt(n *node, after, seq int, ofA segment.Frontier, edit func(*replica.Snapshot)) string {
+	c.t.Helper()
+	at := c.at(seq)
+	at[c.a.dev.ID] = ofA
+	path, _ := n.sealSnapshot(core, hlcAt(time.Now().Add(time.Duration(after)*time.Second), 0), edit, at)
+	return path
+}
+
+// r and a each wrote a new snapshot before they had read the last segment of the other one.
+// Those of a stop before the missing segment, so they lack nothing, but are no start. Nobody
+// has to cover them: that of r gets to their positions by the segments in the folder.
+func TestUnnamedStartBesideAReplacedCompleteOne(t *testing.T) {
+	t.Parallel()
+	c := openClub(t, 3)
+	ofA, ids := c.twoOfA()
+	c.seals(c.r, 1, 3, nil)
+	c.sealsAt(c.a, 2, 2, ofA[0], func(s *replica.Snapshot) {
+		lacks(3)(s)
+		without(ids[1])(s)
+	})
+	x2 := c.seals(c.r, 3, 3, nil)
+	c.sealsAt(c.a, 4, 2, ofA[1], lacks(3))
+	c.remove(c.path(3))
+	e := c.a.unnamed()
+	rep := e.sync()
+	c.wantBase(e, rep, x2, 1, 2, 3)
+	wantNotice(t, rep, BaseNotice{Scope: core, Path: x2, Author: c.r.dev.ID, MayLack: true, Open: []OpenSegment{c.missing(3)}})
+	if !e.has(ids[0]) || !e.has(ids[1]) {
+		t.Error("a change of a is missing")
+	}
+}
+
+// The author of the oldest one, which is open, replaced it by a complete one. That one does
+// not get to the position of a complete one of a in between, whose segment is gone. So none is
+// used, until one gets to all of them.
+func TestUnnamedStartWaitsForOneThatReachesAll(t *testing.T) {
+	t.Parallel()
+	c := openClub(t, 3)
+	ofA, ids := c.twoOfA()
+	c.seals(c.r, 1, 3, nil)
+	between := c.sealsAt(c.a, 2, 2, ofA[1], lacks(3))
+	complete := c.seals(c.r, 3, 3, nil)
+	e := c.a.unnamed()
+	e.believesComplete(between)
+	e.believesComplete(complete)
+	c.remove(c.path(3))
+	c.remove(layout.SegmentPath(c.a.dev.ID, core, 1))
+	c.remove(layout.SegmentPath(c.a.dev.ID, core, 2))
+	wantIncomplete(t, e, e.sync(), ScopeStart{Reason: StartReplayUnverified})
+	all := c.sealsAt(c.a, 4, 3, ofA[1], nil)
+	c.wantBase(e, e.sync(), all, 1, 2, 3)
+	if !e.has(ids[0]) || !e.has(ids[1]) {
+		t.Error("a change of a is missing")
+	}
+}
+
 // searchingStarts are the ways to start that search for a snapshot, with the same choice.
 var searchingStarts = map[string]func(c *voidClub) *node{
 	"without an entry": func(c *voidClub) *node { return c.a.unnamed() },
@@ -416,6 +488,49 @@ func TestSearchKeepsWhatASkippedCompleteOneHolds(t *testing.T) {
 			t.Errorf("from %q, want %q, notices %+v", e.coreBase(), open, rep.Bases)
 		}
 	})
+}
+
+// A later open one holds a change whose segment is gone. A complete one after that lacks it
+// and is not used: nothing would say that the change is missing.
+func TestSearchKeepsTheNoticeBesideALaterOpenOne(t *testing.T) {
+	t.Parallel()
+	searching(t, func(t *testing.T, start func(c *voidClub) *node) {
+		c := openClub(t, 3)
+		e := start(c)
+		oldest := c.seals(c.r, 1, 2, lacks(3))
+		c.seals(c.a, 2, 3, nil)
+		e.believesComplete(c.seals(c.a, 3, 2, lacks(3)))
+		c.remove(c.path(1))
+		c.remove(c.path(3))
+		rep := e.sync()
+		if e.coreBase() != oldest || len(rep.Bases) != 1 || !rep.Bases[0].MayLack {
+			t.Errorf("from %q, want %q, notices %+v", e.coreBase(), oldest, rep.Bases)
+		}
+	})
+}
+
+// So it is if the one that holds the change is older and could not be used, as it is known to
+// lack another one whose segment is gone.
+func TestSearchKeepsTheNoticeBesideAnUnusableOne(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"streams", "replacement"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := openClub(t, 3)
+			e := searchingStarts[name](c)
+			unusable := c.seals(c.a, 1, 3, lacks(2))
+			open := c.seals(c.r, 2, 2, lacks(3))
+			e.remembers(unusable)
+			e.believesComplete(c.seals(c.a, 3, 2, lacks(3)))
+			for seq := 1; seq <= 3; seq++ {
+				c.remove(c.path(seq))
+			}
+			rep := e.sync()
+			if e.coreBase() != open || len(rep.Bases) != 1 || !rep.Bases[0].MayLack {
+				t.Errorf("from %q, want %q, notices %+v, starts %+v", e.coreBase(), open, rep.Bases, rep.Starts)
+			}
+		})
+	}
 }
 
 // The oldest one names a segment the device of the stream did not sign, and holds its change.
