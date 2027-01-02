@@ -126,9 +126,6 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *check
 		return false, err
 	}
 	rep.Loaded = append(rep.Loaded, s)
-	if n := baseNotice(s, b); n != nil {
-		rep.Bases = append(rep.Bases, *n)
-	}
 	return true, nil
 }
 

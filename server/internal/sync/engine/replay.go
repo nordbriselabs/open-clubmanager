@@ -56,6 +56,9 @@ type ReplayResult struct {
 	Seq    uint64
 	// Diff is set for ReplayDifferent.
 	Diff *replica.Difference
+	// Open lists, for ReplayDifferent and completed states, the covered segments of S0
+	// and C that could not be checked.
+	Open []OpenSegment
 	// FloorConflicts lists, oldest first, the snapshots replayBase skipped
 	// as S0 because they name a floor's seq with another hash; nil without
 	// floors.
@@ -283,6 +286,9 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 	}
 	if diff != nil {
 		res.Verdict, res.Diff = ReplayDifferent, diff
+		if older {
+			res.Open = openSegments(slices.Concat(start.found.waits, c.completion.found.waits)...)
+		}
 		return res, nil
 	}
 	res.Verdict = ReplayEqual

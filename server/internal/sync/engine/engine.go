@@ -176,8 +176,8 @@ type Report struct {
 	// as planned, why it is incomplete or which replacement it started
 	// from (ADR 0005, sections 6 and 7).
 	Starts []ScopeStart
-	// Bases lists the scopes of the pinned enrollment checkpoint that this run started from
-	// a snapshot that lacked changes or may lack some (ADR 0015, section 2).
+	// Bases lists the readable scopes that rest on a snapshot that lacked changes or may
+	// lack some (ADR 0015, section 2). It is repeated on every sync while that is so.
 	Bases []BaseNotice
 	// FloorForks lists the streams this run quarantined because a verified
 	// segment at the seq of a floor of the pinned enrollment checkpoint has
@@ -342,6 +342,9 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	}
 	if rep.Unverified, err = e.unverified(ctx, head, cp); err != nil {
 		return nil, errors.Join(unsettled, fmt.Errorf("engine: unverified scopes: %w", err))
+	}
+	if rep.Bases, err = e.baseNotices(ctx, chain); err != nil {
+		return nil, errors.Join(unsettled, fmt.Errorf("engine: notices about the bases: %w", err))
 	}
 	if unsettled != nil {
 		return nil, unsettled
