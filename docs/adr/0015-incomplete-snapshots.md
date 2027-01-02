@@ -2,7 +2,7 @@
 
 - **Status:** Accepted; the check of section 1 is built (#995), each device completes its
   own state and remembers what its base lacks (section 6, #996), and a start by the
-  checkpoint uses and compares completed states (sections 2 and 3, first part of #997). The
+  checkpoint uses and compares completed states (sections 2 and 3, partly, #997). The
   rest follows with #686, #997, #998 and #999
 - **Date:** 2027-01-01
 - **Issue:** #685

@@ -131,10 +131,19 @@ func (e *Engine) completeState(ctx context.Context, chain []*acl.Version, s db.S
 		return false, err
 	}
 	known, err := e.recallVerdict(ctx, chain, hash)
-	if err != nil || known == nil || known.verdict != snapComplete {
+	if err != nil {
 		return false, err
 	}
-	// A device may have been removed since.
+	return e.baseComplete(ctx, chain, s, path, hash, known)
+}
+
+// baseComplete reports whether the base of scope s with path and hash, about which known is
+// stored, is known to be complete also after the removal of a device. For that its header is
+// read, and without its file the answer is no.
+func (e *Engine) baseComplete(ctx context.Context, chain []*acl.Version, s db.Scope, path, hash string, known *completeness) (bool, error) {
+	if known == nil || known.verdict != snapComplete {
+		return false, nil
+	}
 	h, err := e.baseHeader(ctx, path, hash)
 	if err != nil || h == nil {
 		return false, err

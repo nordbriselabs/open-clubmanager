@@ -160,18 +160,3 @@ func (e *Engine) appliedAny(ctx context.Context, segs []segmentRef) (bool, error
 	}
 	return false, nil
 }
-
-// baseComplete reports whether the base of scope s with path and hash, about which known is
-// stored, is known to be complete also after the removal of a device. For that its header is
-// read, and without its file the answer is no.
-func (e *Engine) baseComplete(ctx context.Context, chain []*acl.Version, s db.Scope, path, hash string, known *completeness) (bool, error) {
-	if known == nil || known.verdict != snapComplete {
-		return false, nil
-	}
-	h, err := e.baseHeader(ctx, path, hash)
-	if err != nil || h == nil {
-		return false, err
-	}
-	stands, wait, err := e.stillCounts(ctx, chain, s, h, known)
-	return stands && wait == nil, err
-}

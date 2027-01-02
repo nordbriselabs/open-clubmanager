@@ -61,7 +61,7 @@ func TestNoticeWithoutACheckpointEntry(t *testing.T) {
 
 	b.exec(`DELETE FROM sync_snapshot_verdicts`)
 	b.believesComplete(stale)
-	b.exec(`UPDATE sync_scopes SET filled_acl = ''`)
+	b.looksAgain()
 	wantNotice(t, b.sync())
 	putBack()
 	wantNotice(t, b.sync())
