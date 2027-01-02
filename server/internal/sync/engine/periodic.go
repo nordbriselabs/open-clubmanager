@@ -510,7 +510,8 @@ type snapWrite struct {
 // one from counting, unless it is invalid, and the scope would be due again on
 // every sync. settled is the
 // result of settledState: if set, a snapshot over void segments needs no
-// replay, and it is recorded as an own one with its upload. Nothing is written
+// replay, and it is recorded as an own one with its upload. If the state is complete
+// (completeState), so is the snapshot, and that is remembered too. Nothing is written
 // either if the head of chain is no longer the accepted version: a device
 // removed since has its key.
 func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.Scope, key []byte, settled *ownBase, how snapWrite) (bool, error) {
@@ -585,6 +586,10 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 	if how.dry {
 		return true, nil
 	}
+	complete, err := e.completeState(ctx, chain, s, checked)
+	if err != nil {
+		return false, err
+	}
 	wrote := false
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
 		if ok, err := onHead(ctx, tx, head.Hash()); err != nil || !ok || !isKeyOf(head, s, key) {
@@ -615,6 +620,11 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 		}
 		if settled != nil {
 			if err := recordOwnSnapshot(ctx, tx, head, s, path, hash, next.assumed, next.rests); err != nil {
+				return err
+			}
+		}
+		if complete {
+			if err := rememberComplete(ctx, tx, head, s, path, hash); err != nil {
 				return err
 			}
 		}

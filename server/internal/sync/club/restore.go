@@ -223,6 +223,9 @@ type markBaseInvalid struct {
 	BaseHash string `json:"base_hash"`
 	DeviceID string `json:"device_id"`
 	Seq      uint64 `json:"seq"`
+	// ACLHead is empty if it is not known, as in marks of an app version before migration
+	// 72.
+	ACLHead string `json:"acl_head,omitempty"`
 }
 
 // markVerdict is a row of sync_snapshot_verdicts.
@@ -451,9 +454,9 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		}); err != nil {
 		return nil, "", fmt.Errorf("club: read void segments: %w", err)
 	}
-	if err := scanAll(ctx, q, `SELECT scope, base_hash, device_id, seq FROM sync_base_invalid ORDER BY scope, base_hash, device_id, seq`, func(r scanner) error {
+	if err := scanAll(ctx, q, `SELECT scope, base_hash, device_id, seq, acl_head FROM sync_base_invalid ORDER BY scope, base_hash, device_id, seq, acl_head`, func(r scanner) error {
 		var b markBaseInvalid
-		if err := r.Scan(&b.Scope, &b.BaseHash, &b.DeviceID, &b.Seq); err != nil {
+		if err := r.Scan(&b.Scope, &b.BaseHash, &b.DeviceID, &b.Seq, &b.ACLHead); err != nil {
 			return err
 		}
 		m.BaseInvalid = append(m.BaseInvalid, b)
@@ -886,8 +889,8 @@ func applyVoids(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
 func applyBaseInvalid(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
 	for _, b := range trusted.BaseInvalid {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-			b.Scope, b.BaseHash, b.DeviceID, b.Seq); err != nil {
+			`INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq, acl_head) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			b.Scope, b.BaseHash, b.DeviceID, b.Seq, b.ACLHead); err != nil {
 			return err
 		}
 	}

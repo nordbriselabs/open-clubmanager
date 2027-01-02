@@ -206,7 +206,7 @@ func TestFillWithAGap(t *testing.T) {
 			}
 			again(once)
 			b.restart()
-			again(2) // down to the gap
+			again(4) // down to the gap, for the state and for its base
 			again(once)
 
 			putBack()
