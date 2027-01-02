@@ -18,6 +18,12 @@ const ProtocolVersion = 1
 
 const genesisType = "ocm.club"
 
+// MaxGenesisFile is the size of the largest club.json (§7); its signature has the limit
+// MaxSigFile. All fields but the name have a fixed size and take less than 500 bytes. The
+// name has no limit of its own, but it is part of the name of the club's folder, which has
+// at most 255 characters on the usual systems. The rest is room for later fields.
+const MaxGenesisFile = 1 << 20
+
 // Genesis is club.json (§7).
 type Genesis struct {
 	Type             string `json:"type"`
@@ -39,7 +45,8 @@ var ErrBadGenesis = errors.New("acl: invalid club.json")
 // club_id or root key (§7).
 var ErrGenesisMismatch = errors.New("acl: club.json does not match the pinned club")
 
-// NewGenesis builds and signs club.json with the root key.
+// NewGenesis builds and signs club.json with the root key. It fails with ErrBadGenesis
+// instead of returning one that no device would read.
 func NewGenesis(clubID, name string, createdAt time.Time, root ed25519.PrivateKey, rootAge string) (raw, sig []byte, err error) {
 	g := Genesis{
 		Type:             genesisType,
@@ -53,6 +60,9 @@ func NewGenesis(clubID, name string, createdAt time.Time, root ed25519.PrivateKe
 	raw, err = json.MarshalIndent(g, "", "  ")
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(raw) > MaxGenesisFile {
+		return nil, nil, fmt.Errorf("%w: %d bytes, at most %d", ErrBadGenesis, len(raw), MaxGenesisFile)
 	}
 	return raw, wire.Sign(root, raw), nil
 }

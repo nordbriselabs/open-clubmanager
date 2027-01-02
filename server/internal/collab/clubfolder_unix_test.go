@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -254,6 +255,117 @@ func TestFolderWithoutGenesis(t *testing.T) {
 	}
 	n.restart(t, "pw")
 	n.mustMissFolder(t, false)
+}
+
+// TestFolderMovedDuringRefusedWrite: a file exists already, and the folder is moved
+// before the device can tell where. ErrExists is only the answer if the file is in the
+// folder at the path, as callers take it for written.
+func TestFolderMovedDuringRefusedWrite(t *testing.T) {
+	ctx := context.Background()
+	const name = "invites/there.json"
+	write := func(t *testing.T, dir string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, tc := range map[string]struct {
+		cloud func(t *testing.T, dir string) // fills the folder that is at the path then
+		want  error
+	}{
+		"only in the moved folder": {func(*testing.T, string) {}, ErrStorageMissing},
+		"in both":                  {write, transport.ErrExists},
+		"no folder at the path":    {nil, ErrStorageMissing},
+	} {
+		t.Run(what, func(t *testing.T) {
+			n, dir := syncedClub(t)
+			moved, cloud := dir+" alt", dir+" cloud"
+			if tc.cloud != nil {
+				if err := os.CopyFS(cloud, os.DirFS(dir)); err != nil {
+					t.Fatal(err)
+				}
+				tc.cloud(t, cloud)
+			}
+			write(t, dir)
+			calls := 0
+			n.svc.tr.sameDir = func(lf *transport.LocalFolder, at string) bool {
+				if calls++; calls == 2 { // the first one is before the write
+					rename(t, dir, moved)
+					if tc.cloud != nil {
+						rename(t, cloud, dir)
+					}
+				}
+				return lf.IsAt(at)
+			}
+			err := n.svc.tr.Create(ctx, name, []byte("new"))
+			if !errors.Is(err, tc.want) || errors.Is(err, transport.ErrExists) && errors.Is(err, ErrStorageMissing) {
+				t.Errorf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+
+	// Without a stable identity every answer is checked. A directory has the name as well.
+	t.Run("unstable identity", func(t *testing.T) {
+		n, dir := syncedClub(t)
+		write(t, dir)
+		if err := os.Mkdir(filepath.Join(dir, "invites", "dir.json"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		n.svc.tr.sameDir = func(*transport.LocalFolder, string) bool { return false }
+		for _, p := range []string{name, "invites/dir.json"} {
+			if err := n.svc.tr.Create(ctx, p, []byte("new")); !errors.Is(err, transport.ErrExists) || errors.Is(err, ErrStorageMissing) {
+				t.Errorf("%s: %v", p, err)
+			}
+		}
+	})
+}
+
+// TestFolderMissingForKeyCopies: the folder is gone just while the sync writes copies of
+// keys for other devices. The rest of the sync works, but it does not count as a sync.
+func TestFolderMissingForKeyCopies(t *testing.T) {
+	a, _ := failedKeyCopy(t)
+	dir := a.status(t).StoragePath
+	moved := dir + " alt"
+	now := time.Now().Add(time.Hour)
+	a.svc.Now = func() time.Time { now = now.Add(time.Minute); return now }
+	a.sync(t)
+
+	// The folder is away for one look at it, each time a later one.
+	hit, ended := false, false
+	for at := 1; !ended; at++ {
+		before, calls := a.status(t).LastSync, 0
+		a.svc.tr.sameDir = func(lf *transport.LocalFolder, path string) bool {
+			if calls++; calls == at {
+				rename(t, dir, moved)
+				return false
+			}
+			if calls == at+1 {
+				rename(t, moved, dir)
+			}
+			return lf.IsAt(path)
+		}
+		st := a.sync(t)
+		a.svc.tr.sameDir = (*transport.LocalFolder).IsAt
+		ended = calls < at
+		if calls == at {
+			rename(t, moved, dir)
+		}
+		if st.StorageError && !st.LastSync.Equal(*before) {
+			t.Errorf("look %d: last sync moved on without the folder: %s", at, st.LastError)
+		}
+		hit = hit || st.StorageError && strings.Contains(st.LastError, "key copy")
+	}
+	if !hit {
+		t.Error("the folder was never missing for a key copy")
+	}
+	before := a.status(t).LastSync
+	if st := a.sync(t); st.StorageError || !st.LastSync.After(*before) {
+		t.Errorf("folder back: storage error %v, last sync %v, before %v", st.StorageError, st.LastSync, before)
+	}
 }
 
 // TestFolderMovedDuringWrite: the folder is renamed while a change file is

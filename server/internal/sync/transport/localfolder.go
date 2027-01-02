@@ -252,6 +252,13 @@ func (l *LocalFolder) openRegular(p string) (*os.File, error) {
 	return f, nil
 }
 
+// Exists reports whether there is anything with the name p, so that Create would
+// fail with ErrExists. It is false also if that cannot be seen.
+func (l *LocalFolder) Exists(p string) bool {
+	_, err := l.root.Lstat(p)
+	return err == nil
+}
+
 // Create writes the file as required by §18.2: into a ".tmp-<random>" file in
 // the target directory, fsync, then hard-link to the target name (which fails
 // if it exists), then remove the temp file. If the file system does not

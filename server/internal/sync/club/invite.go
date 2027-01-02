@@ -541,11 +541,11 @@ func undoJoinStart(ctx context.Context, conn *sql.DB) error {
 }
 
 func fetchGenesis(ctx context.Context, tr transport.Transport) (*acl.Genesis, []byte, []byte, error) {
-	raw, err := tr.Get(ctx, layout.Genesis)
+	raw, err := ReadGenesisFile(ctx, tr, layout.Genesis)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("club: read %s: %w", layout.Genesis, unreadable(err))
 	}
-	sig, err := tr.Get(ctx, layout.GenesisSig)
+	sig, err := ReadGenesisFile(ctx, tr, layout.GenesisSig)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("club: read %s: %w", layout.GenesisSig, unreadable(err))
 	}

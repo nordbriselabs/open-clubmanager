@@ -714,14 +714,14 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) 
 // the pinned one (§7). A missing file is tolerated: the pinned copy is used,
 // and found is false.
 func (c *Club) checkRemoteGenesis(ctx context.Context) (found bool, err error) {
-	raw, err := c.tr.Get(ctx, layout.Genesis)
+	raw, err := ReadGenesisFile(ctx, c.tr, layout.Genesis)
 	if errors.Is(err, transport.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, unreadable(err)
 	}
-	sig, err := c.tr.Get(ctx, layout.GenesisSig)
+	sig, err := ReadGenesisFile(ctx, c.tr, layout.GenesisSig)
 	if err != nil && !errors.Is(err, transport.ErrNotExist) {
 		return false, unreadable(err)
 	}

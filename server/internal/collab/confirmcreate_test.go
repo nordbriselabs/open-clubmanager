@@ -306,11 +306,11 @@ func TestUndoCreateAfterKitWasUsed(t *testing.T) {
 // unreadGenesis is a folder whose club.json exists but cannot be read.
 type unreadGenesis struct{ transport.Transport }
 
-func (f unreadGenesis) Get(ctx context.Context, path string) ([]byte, error) {
+func (f unreadGenesis) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
 	if path == layout.Genesis {
 		return nil, errGone
 	}
-	return f.Transport.Get(ctx, path)
+	return f.Transport.GetLimited(ctx, path, limit)
 }
 
 // Without club.json being readable, visible files of another device still count,
