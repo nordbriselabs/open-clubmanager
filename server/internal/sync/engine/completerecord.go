@@ -75,19 +75,25 @@ func (e *Engine) knownLacking(ctx context.Context, chain []*acl.Version, hash st
 	return err == nil && known != nil && known.verdict == snapLacking, err
 }
 
-// completeSnapshots returns the hashes of the snapshots of scope s that are stored as
-// complete under chain, by path.
-func (e *Engine) completeSnapshots(ctx context.Context, chain []*acl.Version, s db.Scope) (map[string]string, error) {
+// headList returns the hashes of the versions of chain as a JSON list for json_each.
+func headList(chain []*acl.Version) (string, error) {
 	heads := make([]string, 0, len(chain))
 	for _, v := range chain {
 		heads = append(heads, v.Hash())
 	}
 	list, err := json.Marshal(heads)
+	return string(list), err
+}
+
+// completeSnapshots returns the hashes of the snapshots of scope s that are stored as
+// complete under chain, by path.
+func (e *Engine) completeSnapshots(ctx context.Context, chain []*acl.Version, s db.Scope) (map[string]string, error) {
+	heads, err := headList(chain)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := e.DB.QueryContext(ctx,
-		`SELECT path, hash FROM sync_snapshot_verdicts WHERE scope = ? AND verdict = 'complete' AND acl_head IN (SELECT value FROM json_each(?))`, s, string(list))
+		`SELECT path, hash FROM sync_snapshot_verdicts WHERE scope = ? AND verdict = 'complete' AND acl_head IN (SELECT value FROM json_each(?))`, s, heads)
 	if err != nil {
 		return nil, err
 	}

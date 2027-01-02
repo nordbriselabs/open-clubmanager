@@ -86,6 +86,11 @@ func (e *Engine) rememberBaseFinds(ctx context.Context, chain []*acl.Version, s 
 	if err != nil {
 		return err
 	}
+	// One found on a branch that was left is recorded once more (rememberedInvalid).
+	found, err := e.invalidUnder(ctx, chain, s)
+	if err != nil {
+		return err
+	}
 	// Most finds are recorded already: then the file of the base is not read.
 	e.dropFinds(s, func(d string, seq uint64, f find) bool {
 		recorded := slices.Contains(invalid[d], seq)
@@ -94,7 +99,7 @@ func (e *Engine) rememberBaseFinds(ctx context.Context, chain []*acl.Version, s 
 			held := slices.ContainsFunc(runs, func(r voidRun) bool { return r.device == d && r.holds(seq) })
 			return (held || d == e.self()) && !recorded
 		case findInvalid:
-			return recorded
+			return recorded && slices.Contains(found[d], seq)
 		}
 		return !recorded
 	})
@@ -121,7 +126,7 @@ func (e *Engine) rememberBaseFinds(ctx context.Context, chain []*acl.Version, s 
 			voids[d] = c.allVoids
 		}
 		for _, seq := range c.refused {
-			if !slices.Contains(invalid[d], seq) {
+			if !slices.Contains(invalid[d], seq) || !slices.Contains(found[d], seq) {
 				add[d] = append(add[d], seq)
 			}
 		}
@@ -137,9 +142,9 @@ func (e *Engine) rememberBaseFinds(ctx context.Context, chain []*acl.Version, s 
 		}
 	}
 	if len(voids)+len(add)+len(drop) > 0 {
-		saved := false
+		saved, head := false, chain[len(chain)-1].Hash()
 		if err := e.inTx(ctx, func(tx *sql.Tx) error {
-			if ok, err := onHead(ctx, tx, chain[len(chain)-1].Hash()); err != nil || !ok {
+			if ok, err := onHead(ctx, tx, head); err != nil || !ok {
 				return err
 			}
 			for _, d := range slices.Sorted(maps.Keys(voids)) {
@@ -147,15 +152,13 @@ func (e *Engine) rememberBaseFinds(ctx context.Context, chain []*acl.Version, s 
 					return err
 				}
 			}
-			for q, refs := range map[string]map[string][]uint64{
-				`INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`: add,
-				`DELETE FROM sync_base_invalid WHERE scope = ? AND base_hash = ? AND device_id = ? AND seq = ?`:               drop,
-			} {
-				for d, seqs := range refs {
-					for _, seq := range seqs {
-						if _, err := tx.ExecContext(ctx, q, s, hash, d, seq); err != nil {
-							return err
-						}
+			if err := recordInvalid(ctx, tx, head, s, hash, add); err != nil {
+				return err
+			}
+			for d, seqs := range drop {
+				for _, seq := range seqs {
+					if _, err := tx.ExecContext(ctx, `DELETE FROM sync_base_invalid WHERE scope = ? AND base_hash = ? AND device_id = ? AND seq = ?`, s, hash, d, seq); err != nil {
+						return err
 					}
 				}
 			}
@@ -188,10 +191,40 @@ func (e *Engine) dropFinds(s db.Scope, done func(device string, seq uint64, f fi
 	}
 }
 
+// recordInvalid records in tx the segments seqs, by device, as found invalid under the ACL
+// version head, below the snapshot of scope s with the complete-file hash base.
+func recordInvalid(ctx context.Context, tx *sql.Tx, head string, s db.Scope, base string, seqs map[string][]uint64) error {
+	for d := range seqs {
+		for _, seq := range seqs[d] {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq, acl_head) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+				s, base, d, seq, head); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // baseInvalid returns, by device, the segments recorded as invalid below the
-// snapshot of scope s with the complete-file hash.
+// snapshot of scope s with the complete-file hash, under whatever ACL version.
 func (e *Engine) baseInvalid(ctx context.Context, s db.Scope, hash string) (map[string][]uint64, error) {
-	rows, err := e.DB.QueryContext(ctx, `SELECT device_id, seq FROM sync_base_invalid WHERE scope = ? AND base_hash = ? ORDER BY device_id, seq`, s, hash)
+	return e.invalidSegments(ctx, `SELECT DISTINCT device_id, seq FROM sync_base_invalid WHERE scope = ? AND base_hash = ? ORDER BY device_id, seq`, s, hash)
+}
+
+// invalidUnder returns, by device, the segments of scope s recorded as invalid below any
+// snapshot, as far as they were found under a version of chain or it is not known under
+// which. One found on a branch the device left may count now.
+func (e *Engine) invalidUnder(ctx context.Context, chain []*acl.Version, s db.Scope) (map[string][]uint64, error) {
+	heads, err := headList(chain)
+	if err != nil {
+		return nil, err
+	}
+	return e.invalidSegments(ctx, `SELECT DISTINCT device_id, seq FROM sync_base_invalid WHERE scope = ?
+		AND (acl_head = '' OR acl_head IN (SELECT value FROM json_each(?))) ORDER BY device_id, seq`, s, heads)
+}
+
+func (e *Engine) invalidSegments(ctx context.Context, query string, args ...any) (map[string][]uint64, error) {
+	rows, err := e.DB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

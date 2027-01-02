@@ -189,6 +189,7 @@ func TestCompletenessOfAFollower(t *testing.T) {
 		t.Fatal("c did not start from the incomplete snapshot")
 	}
 	c.staleSnapshot()
+	c.exec(`DELETE FROM sync_snapshot_verdicts`) // such a version remembers nothing
 	own := b.validSnapshot(c.newestOwn())
 	for _, n := range []*node{a, b, c} {
 		n.sync()
@@ -613,12 +614,13 @@ func TestCompletenessOfAnOwnSnapshot(t *testing.T) {
 	a.wantCheck(b, snapComplete, nil, nil)
 }
 
-// A device that has its data already makes no check in a sync and stores nothing.
+// A device that looked for missing changes already checks no snapshot in a sync. Only its
+// own ones it remembers when it writes them.
 func TestCompletenessNotPartOfASync(t *testing.T) {
 	t.Parallel()
-	_, a, b, _, _ := corrected(t)
+	_, a, b, _, good := corrected(t)
 	syncAll(a, b)
-	if got := a.verdicts() + b.verdicts(); got != "" {
-		t.Errorf("stored %q", got)
+	if got := a.rows(`SELECT path, verdict FROM sync_snapshot_verdicts`); got != "path="+good+" verdict=complete \n" || b.verdicts() != "" {
+		t.Errorf("stored %q and %q", got, b.verdicts())
 	}
 }

@@ -1,9 +1,9 @@
 # ADR 0015: Snapshots that lack changes they claim to hold
 
 - **Status:** Accepted; the check of section 1 is built (#995), each device completes its
-  own state (section 6, first part of #996), and a start by the checkpoint uses and compares
-  completed states (sections 2 and 3, first part of #997). The rest follows with #686, #996,
-  #997, #998 and #999
+  own state and remembers what its base lacks (section 6, #996), and a start by the
+  checkpoint uses and compares completed states (sections 2 and 3, first part of #997). The
+  rest follows with #686, #997, #998 and #999
 - **Date:** 2027-01-01
 - **Issue:** #685
 - **Refines:** §8.4, §15.1, §15.2 and §17.4 of the
@@ -320,8 +320,8 @@ Own streams are left to the existing read-back.
 
 *(Made precise with the first part of #996:)*
 
-- **Every start and rebuild counts as one from an open base**, as no base is checked itself
-  before #997 and #998. So each new device reads the segments below its base once.
+- **Every start and rebuild counts as one from an open base**, as not every base is checked
+  before it is loaded until #998. So each new device reads the segments below its base once.
 - **History.** Only segments that changed something get entries, all their changes. So a
   segment without an entry below the position is one the device did not apply itself, and a
   purge the base held is not listed once more.
@@ -335,7 +335,10 @@ Own streams are left to the existing read-back.
   handles. What could not be judged is a gap and is looked at again. A remembered
   "complete" of a snapshot is different *(settled with #997)*: after the removal of a device
   it holds only if the position the snapshot names leads on to the cutoff. Otherwise the
-  snapshot is checked anew, and is open at best.
+  snapshot is checked anew, and is open at best. The segments below the position are not
+  needed for that, so "complete" still outlasts them. If a file between the position and the
+  cutoff is missing, nobody can tell, and the snapshot is open until that one is back *(test
+  added with #996)*.
 - **Above a gap.** What was applied above a missing file stays, also if that file turns out to
   be invalid, which would have ended the stream (section 1). An honest snapshot never covers an
   invalid segment (§13.2), and the base names the later ones itself. If the device remembers
@@ -344,9 +347,43 @@ Own streams are left to the existing read-back.
   reads them ([ADR 0010](0010-own-stream-after-lost-acl-branch.md), section 4). From then on the
   base and the snapshots that cover them need their proof. Without a good snapshot to replay
   from, such a device can write and name none, as it could not vouch for the effect.
-- **Not built yet:** checking the file of the base and remembering it as lacking or complete,
-  and remembering an own snapshot from a complete state as complete (rest of #996). Nothing
-  needs these records before #997 and #998.
+
+*(Made precise with the second part of #996:)*
+
+- **When the base is checked.** Each time the device looks for missing changes, before it
+  applies any, unless a final verdict about the base is remembered. So that is not repeated on
+  every sync. If only the file of the base cannot be read, the device does not look again for
+  that alone. Whoever uses the base later checks it then.
+- **Without the file of the base** the changes found still say something about it. The state
+  holds all its base holds. So a segment that changes the state, and that the base covers, is
+  one the base lacks. This is stored in the transaction that adds the changes, always with a
+  gap: without the file nobody can tell what a later change hides. If the positions of the base
+  are not known either, all segments the device did not apply itself count as covered, since its
+  position above them came with the base.
+  What was remembered about the base before stays in the list, also after the removal of a
+  device. Whether its stream still counts is decided when the base is checked.
+- **Complete state.** As defined above: no own segment is missing, and either the search left no
+  gap or the base is remembered as complete, and that still holds after a removal. In both cases
+  the device's own position in the stream of each removed device also has to lead on to the
+  cutoff. It may have applied another branch of that stream without a gap. Each snapshot
+  the device writes from such a state is remembered as complete in the transaction that writes
+  it. A state with a gap over an open base never counts as complete.
+- **A completed state is used only in the run that checked it** and under the same chain. The
+  transaction that loads it first checks that this version is still accepted, and so does the
+  one that adds missing changes. If a device was removed in between, nothing of it is stored.
+- **Invalid segments** found by the search are remembered in the same transaction, like void
+  ones (`sync_base_invalid`). Otherwise, with the file gone and an older backup restored, the
+  device would apply what lies above.
+- **An invalid segment found on a branch that was left.** Whether a segment is invalid can
+  depend on the access list, for example by its epoch. So the record names the version it was
+  found under (migration 72). It holds back what lies above a missing file only while that
+  version is on the accepted chain. Otherwise changes would be left out for good if the file
+  never comes back. A segment that is invalid on both branches is then missing like any other
+  (see "Above a gap"). This risk is accepted: anybody who can delete files reaches the same by
+  deleting it before it is read. For the base itself and proofs every record counts as before
+  ([ADR 0010](0010-own-stream-after-lost-acl-branch.md), section 4). Records from before the
+  migration count as found under the version accepted then. **Limit:** if the device had left
+  the branch before the update, such a record still holds changes back until the file is there.
 
 ### 7. Compaction (#341)
 
@@ -451,7 +488,14 @@ has no effect any more, and the same warning today hits honest devices.
   segments are read once.
 - **Approval and admin devices:** new. The newest snapshot of another device is replayed once,
   usually from the last one known to be complete.
-- **After the update:** each device reads the segments below its base once per scope.
+- **After the update:** each device reads the segments below its base once per scope for its
+  state, and once more for the base itself. Measured with #996 in the same way, with the memory
+  bound: for 3000 segments with 60,000 changes of 5000 members (about 11 MiB uncompressed) both
+  took 6.3 s and up to 132 MiB more heap, half the time with a remembered verdict about the base.
+  With about 68 MiB, so that segments are read a second time, 9.0 s and 150 MiB. The check of the
+  base alone took 3.0 s and 121 MiB, and 4.3 s and 127 MiB. An ordinary sync that applies the same
+  segments took 17 s. With nothing to look for it is less than 1 ms. If a file stays missing,
+  each start of the app costs the full time once.
 - Reading is linear in the covered segments; each is one file, one decryption and its changes.
   Memory is that of the comparison used today: two states of the scope. Measured with #995 on a
   development machine, with the folder in memory: 3000 segments with 60,000 changes of 5000 members
@@ -500,8 +544,10 @@ has no effect any more, and the same warning today hits honest devices.
   values. One that **derives** a value from an old change would break this, since the state of a
   device that applied that change before does not hold the value with its clock. Such a schema
   version has to solve that first.
-- **Shown by tests with #996** (`fillbelow_test.go`): adding old changes leaves no false conflict
-  notice, and an own newer change stays.
+- **Shown by tests with #996** (`fillbelow_test.go`, `basecomplete_test.go`): adding old changes
+  leaves no false conflict notice, and an own newer change stays. A base counts as lacking also if
+  a later change hides the one it lacks, and after the removal that takes the later one away the
+  earlier one is there, as long as its file is. Without the file the rebuild needs #998.
 - **Still assumed, to be shown by tests:** findings 1 to 7.
 
 ### Changes to other documents
