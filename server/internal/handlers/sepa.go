@@ -237,8 +237,7 @@ func (a *API) SetSEPACreditor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req sepaCreditorRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-		badRequest(w, "invalid request body")
+	if !decodeStrict(w, r, 1<<16, &req) {
 		return
 	}
 	c, err := st.SetSEPACreditor(r.Context(), req.apply)

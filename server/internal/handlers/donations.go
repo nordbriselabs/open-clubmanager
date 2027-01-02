@@ -304,8 +304,7 @@ func (a *API) SetDonationSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req donationSettingsRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-		badRequest(w, "invalid request body")
+	if !decodeStrict(w, r, 1<<16, &req) {
 		return
 	}
 	i, err := st.SetDonationSettings(r.Context(), req.apply)
@@ -368,11 +367,8 @@ func (req donorRequest) apply(in *store.DonorInput) error {
 
 func decodeDonor(w http.ResponseWriter, r *http.Request) (donorRequest, bool) {
 	var req donorRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&req); err != nil {
-		badRequest(w, "invalid request body")
-		return req, false
-	}
-	return req, true
+	ok := decodeStrict(w, r, 1<<14, &req)
+	return req, ok
 }
 
 // CreateDonor: POST /api/v2/donations/donors.

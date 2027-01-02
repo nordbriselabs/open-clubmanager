@@ -238,11 +238,8 @@ func (a *API) ListTasks(w http.ResponseWriter, r *http.Request) {
 
 func decodeTask(w http.ResponseWriter, r *http.Request) (taskRequest, bool) {
 	var req taskRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-		badRequest(w, "invalid request body")
-		return req, false
-	}
-	return req, true
+	ok := decodeStrict(w, r, 1<<16, &req)
+	return req, ok
 }
 
 // CreateTask: POST /api/v2/tasks.

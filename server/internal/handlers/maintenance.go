@@ -121,8 +121,7 @@ func (a *API) SetItemStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req itemStatusRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-		badRequest(w, "invalid request body")
+	if !decodeStrict(w, r, 1<<16, &req) {
 		return
 	}
 	// Only the sent values are checked: a stored one this version does not

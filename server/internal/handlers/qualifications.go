@@ -161,11 +161,8 @@ func (req qualificationTypeRequest) apply(in *store.QualificationTypeInput) erro
 
 func decodeQualType(w http.ResponseWriter, r *http.Request) (qualificationTypeRequest, bool) {
 	var req qualificationTypeRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-		badRequest(w, "invalid request body")
-		return req, false
-	}
-	return req, true
+	ok := decodeStrict(w, r, 1<<16, &req)
+	return req, ok
 }
 
 // CreateQualificationType: POST /api/v2/qualification-types.

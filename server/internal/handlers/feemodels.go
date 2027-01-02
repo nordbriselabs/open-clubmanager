@@ -185,11 +185,8 @@ func (req feeModelRequest) apply(m *fees.Model) error {
 
 func decodeFeeModel(w http.ResponseWriter, r *http.Request) (feeModelRequest, bool) {
 	var req feeModelRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-		badRequest(w, "invalid request body")
-		return req, false
-	}
-	return req, true
+	ok := decodeStrict(w, r, 1<<16, &req)
+	return req, ok
 }
 
 func writeFeeModelError(w http.ResponseWriter, err error, notFound, failure string) {

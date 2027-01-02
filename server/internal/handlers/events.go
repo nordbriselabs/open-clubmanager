@@ -74,11 +74,8 @@ type eventRequest struct {
 
 func decodeEvent(w http.ResponseWriter, r *http.Request) (eventRequest, bool) {
 	var req eventRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-		badRequest(w, "invalid request body")
-		return req, false
-	}
-	return req, true
+	ok := decodeStrict(w, r, 1<<16, &req)
+	return req, ok
 }
 
 // newEvent returns the event the request creates. Title, category, start and
