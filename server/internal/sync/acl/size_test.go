@@ -94,6 +94,74 @@ func TestSignLimit(t *testing.T) {
 	}
 }
 
+// It makes no difference which files come from the folder and which are known already, nor
+// in which order the folder lists them.
+func TestResolveFolderLikeResolve(t *testing.T) {
+	f := newFixture(t)
+	x, y := f.competing(f.v2)
+	decided := f.next(y, 400, true)
+	damaged := cand(f.v2)
+	damaged.Sig = f.v1.Sig
+	for name, versions := range map[string][]*Version{"fork": {f.v1, f.v2, x, y}, "decided": {f.v1, f.v2, x, y, decided}} {
+		want := f.resolve(nil, cands(versions...))
+		for split := range 1 << len(versions) {
+			folder := Folder{}
+			files := map[string]Candidate{}
+			var local []Candidate
+			for i, v := range versions {
+				if split&(1<<i) == 0 {
+					local = append(local, cand(v))
+					continue
+				}
+				files[v.Path()] = cand(v)
+				folder.Paths = append([]string{v.Path()}, folder.Paths...)
+			}
+			rejected := len(want.Rejected)
+			if split&2 == 0 {
+				// The version is known, and the folder has a damaged copy.
+				files[damaged.Path] = damaged
+				folder.Paths = append(folder.Paths, damaged.Path)
+				rejected++
+			}
+			gone := layout.ACLPath(3, [32]byte{1}) // between listing and reading
+			folder.Paths = append(folder.Paths, gone)
+			folder.Read = func(path string) (*Candidate, error) {
+				if c, ok := files[path]; ok {
+					return &c, nil
+				}
+				return nil, nil
+			}
+			got, err := ResolveFolder(f.g, folder, local, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !same(got.Chain, want.Chain) || !same(got.Remember, want.Remember) || !same(lost(got), lost(want)) ||
+				(got.Fork == nil) != (want.Fork == nil) || len(got.Rejected) != rejected {
+				t.Errorf("%s, split %b: chain of %d, fork %v, rejected %v", name, split, len(got.Chain), got.Fork, got.Rejected)
+			}
+		}
+	}
+	broken := errors.New("not readable")
+	_, err := ResolveFolder(f.g, Folder{Paths: []string{f.v1.Path()}, Read: func(string) (*Candidate, error) { return nil, broken }}, nil, nil)
+	if !errors.Is(err, broken) {
+		t.Errorf("unreadable file: %v", err)
+	}
+}
+
+// The reason of a rejection does not grow with the file, and still says which rule it is.
+func TestShortReason(t *testing.T) {
+	long := strings.Repeat("ü", MaxFile/2)
+	for _, rule := range []error{ErrMalformed, ErrNotAuthorized, ErrMissingPrev} {
+		err := shortened(fmt.Errorf("%w: %s", rule, long))
+		if !errors.Is(err, rule) || len(err.Error()) > maxReason+10 || !strings.HasPrefix(err.Error(), rule.Error()) {
+			t.Errorf("%d bytes: %.100v", len(err.Error()), err)
+		}
+		if short := fmt.Errorf("%w: short", rule); shortened(short) != short {
+			t.Errorf("changed %v", short)
+		}
+	}
+}
+
 // A file that is too large is rejected like a damaged one and hides no valid version,
 // also not one of the same name.
 func TestResolveTooLarge(t *testing.T) {

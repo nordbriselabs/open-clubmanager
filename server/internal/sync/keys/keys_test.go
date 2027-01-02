@@ -32,6 +32,9 @@ func TestWrapUnwrap(t *testing.T) {
 	if _, err := Unwrap(w, other); err == nil {
 		t.Error("unwrapped with another identity")
 	}
+	if len(w) != 232 { // what MaxFile is derived from
+		t.Errorf("key file of %d bytes", len(w))
+	}
 	w2, _ := Wrap(k, id.Recipient().String())
 	if bytes.Equal(w, w2) {
 		t.Error("wrapping is deterministic")
