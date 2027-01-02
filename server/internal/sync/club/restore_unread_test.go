@@ -91,6 +91,67 @@ func TestRestoreMarksEveryScopeUnread(t *testing.T) {
 	}
 }
 
+// Nor is what a database says about changes its state lacks (sync_scopes.filled_acl; ADR
+// 0015, section 6) believed after a restore or a switch of the database, whatever way
+// that takes.
+func TestRestoreAndSwitchForgetFilledScopes(t *testing.T) {
+	a := newNode(t, "a", transport.NewMemory())
+	a.create("TSV")
+	a.readAll()
+	if _, err := a.conn.Exec(`UPDATE sync_scopes SET filled_acl = (SELECT acl_hash FROM sync_club)`); err != nil {
+		t.Fatal(err)
+	}
+	other := newNode(t, "o", transport.NewMemory())
+	other.create("FC")
+	prevOf := func(n *node) *PreviousSyncState {
+		prev, err := ReadPreviousSyncState(ctx, n.conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prev
+	}
+	same, foreign := prevOf(a), prevOf(other)
+	const filled = `SELECT COUNT(*) FROM sync_scopes WHERE filled_acl != ''`
+	for name, carry := range map[string]func(conn *sql.DB) (string, error){
+		"restored":            func(conn *sql.DB) (string, error) { return CarryOverSyncState(ctx, conn, same) },
+		"restored and barred": func(conn *sql.DB) (string, error) { return CarryOverSyncState(ctx, conn, nil) },
+		"switched":            func(conn *sql.DB) (string, error) { return CarryOverSwitched(ctx, conn, same) },
+		"from another club":   func(conn *sql.DB) (string, error) { return CarryOverSwitched(ctx, conn, foreign) },
+		"from no database":    func(conn *sql.DB) (string, error) { return CarryOverSwitched(ctx, conn, nil) },
+	} {
+		conn, err := db.Open(ctx, backupOf(t, a.conn))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if queryInt(t, conn, filled) != len(db.Scopes) {
+			t.Fatal("setup: the copy does not say that it was looked at")
+		}
+		if _, err := carry(conn); err != nil {
+			t.Fatal(err)
+		}
+		if n := queryInt(t, conn, filled); n != 0 {
+			t.Errorf("%s: %d scopes still count as looked at", name, n)
+		}
+	}
+}
+
+// A row of an own stream without a segment only says that a snapshot is owed: a database
+// without it is not behind for that.
+func TestOwnStreamWithoutSegmentIsNotAhead(t *testing.T) {
+	cur := &RestoreMarks{ClubID: "c", RootSignPub: "r", DeviceID: "d"}
+	old := *cur
+	old.Streams = []markStream{{Scope: string(db.ScopeMembersCore), SnapshotOwed: true}}
+	if !goesOnFrom(cur, &old) {
+		t.Error("an empty own stream counts as ahead")
+	}
+	hash := "sha256:x"
+	old.Streams[0].Seq, old.Streams[0].Hash = 1, &hash
+	if goesOnFrom(cur, &old) {
+		t.Error("an own segment does not count as ahead")
+	}
+}
+
 // If the scopes cannot be marked, the carry-over fails as a whole, and the
 // caller keeps the replaced database.
 func TestRestoreFailsWhenScopesCannotBeMarked(t *testing.T) {

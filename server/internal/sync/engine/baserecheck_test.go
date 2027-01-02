@@ -94,6 +94,7 @@ func lacking(t *testing.T) (s *branchClub, path string, members [2]string) {
 	syncAll(s.a, s.d, s.b)
 	for _, n := range []*node{s.a, s.d} {
 		n.rebuildFrom(paths[0])
+		n.neverFills() // the members would be back otherwise
 		if rep := n.sync(); len(rep.Rebuilt)+len(rep.Incomplete) != 0 {
 			t.Fatalf("%s: rebuilt %v, incomplete %v", n.name, rep.Rebuilt, rep.Incomplete)
 		}
@@ -382,12 +383,15 @@ func TestLackingBaseVouchedByItself(t *testing.T) {
 			if rep := s.d.sync(); !slices.Contains(rep.Incomplete, core) || len(rep.Rebuilt) != 0 || s.d.coreBase() != path {
 				t.Fatalf("incomplete %v, rebuilt %v, base %s", rep.Incomplete, rep.Rebuilt, s.d.coreBase())
 			}
+			old := s.d.snapshotsBy(core, s.d.dev.ID)
 			putBack()
 			if s.d.sync(); !s.d.has(members[0]) || s.d.basesDue() != 0 {
 				t.Errorf("member %v, %d due", s.d.has(members[0]), s.d.basesDue())
 			}
-			if n := s.d.count(`SELECT COUNT(*) FROM sync_own_snapshots WHERE scope = ?`, core); n != 0 {
-				t.Errorf("%d snapshots of the old state still vouched for", n)
+			for _, p := range old {
+				if n := s.d.count(`SELECT COUNT(*) FROM sync_own_snapshots WHERE path = ?`, p); n != 0 {
+					t.Errorf("the snapshot %s of the old state is still vouched for", p)
+				}
 			}
 		})
 	}

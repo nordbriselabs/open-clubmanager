@@ -226,6 +226,9 @@ func (n *node) before68() {
 	n.exec(`DROP TABLE sync_pinned_types`)
 	n.exec(`DROP TABLE sync_start_floors`)
 	n.exec(`DROP TABLE sync_snapshot_verdicts`)
+	n.exec(`DROP TRIGGER IF EXISTS never_fills`)
+	n.exec(`ALTER TABLE sync_scopes DROP COLUMN filled_acl`)
+	n.exec(`ALTER TABLE sync_scopes DROP COLUMN fill_gap`)
 	n.exec(`DELETE FROM goose_db_version WHERE version_id >= 68`)
 }
 
@@ -289,7 +292,8 @@ func TestRestoreOlderBackupKeepsPinnedType(t *testing.T) {
 	r := a.writeSnapshot(core, 2, nil)
 	j.sync()
 	backup := j.backupOf()
-	editBackup(t, backup, `DROP TABLE sync_scope_marks`, `DROP TABLE sync_pinned_types`, `DROP TABLE sync_start_floors`, `DROP TABLE sync_snapshot_verdicts`, `DELETE FROM goose_db_version WHERE version_id >= 68`)
+	editBackup(t, backup, `DROP TABLE sync_scope_marks`, `DROP TABLE sync_pinned_types`, `DROP TABLE sync_start_floors`, `DROP TABLE sync_snapshot_verdicts`,
+		`ALTER TABLE sync_scopes DROP COLUMN filled_acl`, `ALTER TABLE sync_scopes DROP COLUMN fill_gap`, `DELETE FROM goose_db_version WHERE version_id >= 68`)
 	a.take(c.path)
 	j.mustRestore(backup)
 	if j.pinnedTypes() != "unverified" || !j.allReached() || j.mark() != "" {

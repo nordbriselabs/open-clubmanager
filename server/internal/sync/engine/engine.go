@@ -95,6 +95,8 @@ type Engine struct {
 	// opens holds the results of checkComplete that are not final, by complete-file
 	// hash of the snapshot.
 	opens map[string]openCheck
+	// fillWaits holds, by scope, what fillBelow found missing the last time.
+	fillWaits map[db.Scope][]snapWait
 	// keepBytes overrides maxKeptBytes when positive.
 	keepBytes int
 	// readFailed is set when checkSegment could not read a file that is there.
@@ -136,6 +138,9 @@ type Report struct {
 	// ReadBack is the number of this device's own segments whose changes its
 	// restored database lacked and which were applied again (§8.4).
 	ReadBack int
+	// Filled is the number of segments of other devices below the positions of this
+	// one whose changes its state lacked and which were applied (fillBelow).
+	Filled int
 	// Loaded lists scopes whose starting snapshot was loaded.
 	Loaded []db.Scope
 	// Rebuilt lists scopes rebuilt after a revocation (§17.4) or after the
@@ -295,6 +300,10 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	}
 	if err := e.pull(ctx, chain, cp, rep); err != nil {
 		return nil, errors.Join(unsettled, fmt.Errorf("engine: pull: %w", err))
+	}
+	// Before any snapshot is written. Behind pull, which loads the bases.
+	if err := e.fillScopes(ctx, chain, rep); err != nil {
+		return nil, errors.Join(unsettled, fmt.Errorf("engine: changes below the positions: %w", err))
 	}
 	// Those any check above met; branchSnapshot does the same for later ones.
 	for _, s := range readable(head, e.self()) {

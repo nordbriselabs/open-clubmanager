@@ -184,6 +184,9 @@ func goesOnFrom(cur, old *RestoreMarks) bool {
 		}
 	}
 	for _, o := range old.Streams {
+		if o.Seq == 0 {
+			continue // only says that the device owes a snapshot
+		}
 		i := slices.IndexFunc(cur.Streams, func(c markStream) bool { return c.Scope == o.Scope })
 		if i < 0 || cur.Streams[i].Seq < o.Seq || cur.Streams[i].Seq == o.Seq && strOr(cur.Streams[i].Hash) != strOr(o.Hash) {
 			return false
@@ -238,9 +241,11 @@ func sameDevice(a, b *RestoreMarks) bool {
 }
 
 // markAllUnread records that this device does not know whether it has read what
-// the other devices wrote, in any scope (§17.4).
+// the other devices wrote, in any scope (§17.4). Nor does it know whether its state lacks
+// changes below its positions (sync_scopes.filled_acl; ADR 0015, section 6): what the
+// database says about that may be wrong, and the files it was read from may be older.
 func markAllUnread(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET unread = 1 WHERE unread = 0`); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET unread = 1, filled_acl = '' WHERE unread = 0 OR filled_acl != ''`); err != nil {
 		return fmt.Errorf("club: mark scopes as unread: %w", err)
 	}
 	return nil
