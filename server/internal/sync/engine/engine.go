@@ -176,6 +176,9 @@ type Report struct {
 	// as planned, why it is incomplete or which replacement it started
 	// from (ADR 0005, sections 6 and 7).
 	Starts []ScopeStart
+	// Bases lists the scopes of the pinned enrollment checkpoint that this run started from
+	// a snapshot that lacked changes or may lack some (ADR 0015, section 2).
+	Bases []BaseNotice
 	// FloorForks lists the streams this run quarantined because a verified
 	// segment at the seq of a floor of the pinned enrollment checkpoint has
 	// another hash than the checkpoint names (ADR 0005, section 7). Each is a

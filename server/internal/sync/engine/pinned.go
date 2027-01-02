@@ -64,14 +64,18 @@ const (
 	// hash than the checkpoint. Security warning naming Author.
 	StartFloorHash = "base_floor_hash"
 	// StartReplayDifferent: the replay of the segments a base covers yields
-	// another state than the base. Security warning naming Author; no
-	// fallback to the replayed state or to an older snapshot.
+	// another state than the base, also after the changes either snapshot lacks
+	// were added to it. Security warning naming Author, the author of the base, and
+	// in Contradiction both snapshots, as either may be wrong; no fallback to the
+	// replayed state or to an older snapshot.
 	StartReplayDifferent = "replay_different"
 	// StartReplayUnverified: a segment the base covers is in the folder but
 	// does not verify (yet), so the replay comparison cannot be made, or the
 	// base covers a void segment without the replay that has to prove its
-	// state (§15.1). No security warning (a folder writer must not be able to
-	// blame a snapshot author); retried with the next sync.
+	// state (§15.1), or it or the older snapshot it is compared with is known to
+	// lack the changes of a segment that cannot be read now (ADR 0015, section
+	// 1). No security warning (a folder writer must not be able to blame a
+	// snapshot author); retried with the next sync.
 	StartReplayUnverified = "replay_unverified"
 	// StartNoBase: no snapshot meets the rules (kind "streams" without a
 	// usable valid snapshot, or no replacement for the pinned one). The
@@ -125,6 +129,8 @@ type ScopeStart struct {
 	// empty when the valid pinned base is kept; then Author equals Fork), or
 	// "".
 	Author string
+	// Contradiction is set for StartReplayDifferent and names both snapshots.
+	Contradiction *Contradiction
 	// ReplacementIssues lists, in the order found, the replacement
 	// candidates (ADR 0005, section 7) that were refused after Reason, each
 	// with its own reason, warning and author.
@@ -167,6 +173,8 @@ type ReplacementIssue struct {
 	SecurityWarning bool
 	// Author is the candidate's author when the warning names one, or "".
 	Author string
+	// Contradiction is set as for ScopeStart.
+	Contradiction *Contradiction
 }
 
 // note records a deviation of the snapshot at path. A deviation of a
@@ -179,6 +187,17 @@ func (st *ScopeStart) note(replacement bool, path, reason string, warning bool, 
 	}
 	if st.Reason == "" {
 		st.Reason, st.SecurityWarning, st.Author = reason, warning, author
+	}
+}
+
+// noteContradiction records StartReplayDifferent with the two snapshots that differ.
+func (st *ScopeStart) noteContradiction(replacement bool, c Contradiction) {
+	first := st.Reason == ""
+	st.note(replacement, c.Path, StartReplayDifferent, true, c.Author)
+	if replacement {
+		st.ReplacementIssues[len(st.ReplacementIssues)-1].Contradiction = &c
+	} else if first {
+		st.Contradiction = &c
 	}
 }
 
@@ -872,9 +891,11 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 // replayAccepts runs the replay comparison of ADR 0005 section 6 for base b
 // and returns b if it may be used: the replay equals it, or the covered
 // segments are not retained back to an older usable snapshot (the trust
-// assumption of §15.1 and ADR 0004 section 10). A difference sets
-// StartReplayDifferent with a security warning naming the author; a covered
-// segment that does not verify sets StartReplayUnverified. For a
+// assumption of §15.1 and ADR 0004 section 10). If b lacks changes of the
+// segments it covers, it is used with them (base.completion; ADR 0015, section
+// 2). A difference sets StartReplayDifferent with a security warning naming both
+// snapshots and their authors; a covered segment that does not verify, or one b is
+// known to lack that is gone, sets StartReplayUnverified. For a
 // replacement candidate both are recorded as a ReplacementIssue. S0 is never
 // a snapshot that contradicts the floors of the checkpoint entry sc
 // (replayBase); each one skipped for that is recorded in st.FloorConflicts
@@ -896,7 +917,7 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 	}
 	switch res.Verdict {
 	case ReplayDifferent:
-		st.note(replacement, b.path, StartReplayDifferent, true, b.hdr.DeviceID)
+		st.noteContradiction(replacement, Contradiction{Path: b.path, Author: b.hdr.DeviceID, BasePath: res.Base, BaseAuthor: res.BaseAuthor})
 		return nil, nil
 	case ReplaySegmentInvalid:
 		st.note(replacement, b.path, StartReplayUnverified, false, "")
@@ -923,7 +944,18 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 		}
 	}
 	// ReplayEqual, or ReplayNotApplicable / ReplaySegmentMissing: the
-	// covered segments are not retained back to a usable S0.
+	// covered segments are not retained back to a usable S0. Unless b follows from a
+	// complete S0, the segments there are may still hold changes it lacks.
+	if !res.complete {
+		done, err := e.complete(ctx, chain, s, b)
+		if err != nil {
+			return nil, err
+		}
+		if done.gone != nil {
+			st.note(replacement, b.path, StartReplayUnverified, false, "")
+			return nil, nil
+		}
+	}
 	b.voids = res.voids
 	return b, nil
 }

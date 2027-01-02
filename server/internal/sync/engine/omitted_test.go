@@ -171,6 +171,7 @@ func joinedWritesNone(t *testing.T, replay bool) {
 	e := newNode(t, "e", s.mem)
 	s.a.admitPinned(e, acl.RoleBoard, pinSnapshot(t, s.mem, &base{path: paths[0], hdr: &segment.SnapshotHeader{Streams: streams}}, nil))
 	e.neverFills() // the member would be back otherwise
+	e.believesComplete(paths[0])
 	e.sync()
 	var accepted string
 	if err := e.conn.QueryRow(`SELECT accepted FROM sync_scopes WHERE scope = ?`, core).Scan(&accepted); err != nil {

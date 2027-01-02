@@ -585,7 +585,9 @@ first check that fails it stops and deletes nothing:
    data, so each is opened only as `:memory:`, never with a file path or a
    URI that names a file, and with `PRAGMA temp_store = MEMORY` set before
    the first statement, so SQLite writes no temporary files for sorts,
-   indexes or large transactions. They are closed right after the
+   indexes or large transactions. Their empty schema is copied in memory from
+   a template the migrations fill once per process; the template never holds
+   data of a comparison. They are closed right after the
    comparison, also when it fails. Neither their contents nor the values of
    a difference are logged; the security warning names table, primary key
    and column only.

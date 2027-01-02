@@ -106,15 +106,6 @@ func TestCorrectedSnapshotVanishes(t *testing.T) {
 			}
 			a.restart()
 			before := snapshotCount(t, mem)
-			if tc.stale && !tc.initial {
-				// A new device replays from the oldest snapshot, here the incomplete
-				// one, and stays incomplete with a security warning, also while the
-				// first corrected one is there (§8.4, "Limits").
-				if sc := a.mustStart(core); sc.Snapshot == nil || hlcOf(t, sc.Snapshot.Path) <= hlcOf(t, good) || snapshotCount(t, mem) != before+1 {
-					t.Errorf("entry %+v, %d snapshots", sc.Snapshot, snapshotCount(t, mem))
-				}
-				return
-			}
 			c := a.wantStart(hlcOf(t, good), 1, 2, 3)
 			if n := snapshotCount(t, mem); n != before+1 {
 				t.Errorf("%d snapshots, want %d", n, before+1)

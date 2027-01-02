@@ -178,7 +178,8 @@ func TestPinnedRebuildReplacement(t *testing.T) {
 		r := a.writeSnapshotAt(db.ScopeMembersCore, 2, mallory, c.hdr.Streams)
 		own := ownChange(j)
 		wantNotRebuilt(t, j, j.sync(), c.path, own, ScopeStart{Reason: StartPinnedMissing, ReplacementIssues: []ReplacementIssue{
-			{Path: r.path, Reason: StartReplayDifferent, SecurityWarning: true, Author: a.dev.ID},
+			{Path: r.path, Reason: StartReplayDifferent, SecurityWarning: true, Author: a.dev.ID,
+				Contradiction: &Contradiction{Path: r.path, Author: a.dev.ID, BasePath: a.initialSnapshot(core), BaseAuthor: a.dev.ID}},
 		}})
 	})
 }

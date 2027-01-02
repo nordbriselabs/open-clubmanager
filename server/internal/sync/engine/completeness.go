@@ -23,8 +23,9 @@ import (
 // changes nothing.
 //
 // "Complete" is no proof of the content: a snapshot may still hold made-up values. What
-// was found is kept in completerecord.go. Nothing checks a snapshot yet (#996 to #999,
-// #686). Only the state of the device itself is checked in this way (fillbelow.go).
+// was found is kept in completerecord.go. A start or rebuild by the enrollment checkpoint
+// uses it (completedstart.go), nothing else does yet (#998, #999, #686). The state of the
+// device itself is checked in the same way (fillbelow.go).
 
 // snapVerdict says what the check of a snapshot against its own segments found.
 type snapVerdict int
@@ -53,8 +54,9 @@ type completeness struct {
 	// at is the index in the chain of the ACL version a stored result was found under.
 	at int
 	// blocked is a missing file without which nobody can tell whether the stream of a
-	// removed device that changed counts (leadsToCutoff): the snapshot is not used then.
-	blocked *segmentRef
+	// removed device that changed counts (leadsToCutoff): the snapshot is not used then. It
+	// points to the one of openCheck.waits, which fileArrived keeps up to date.
+	blocked *snapWait
 }
 
 // final reports whether a later check can find nothing else.
@@ -112,7 +114,7 @@ func (e *Engine) checkComplete(ctx context.Context, chain []*acl.Version, s db.S
 	if err != nil {
 		return nil, err
 	}
-	if known != nil && (known.verdict == snapComplete || (known.final() && known.at == len(chain)-1)) {
+	if known != nil && known.final() && known.at == len(chain)-1 {
 		delete(e.opens, b.hash)
 		return known, nil
 	}
@@ -135,9 +137,10 @@ func (e *Engine) checkComplete(ctx context.Context, chain []*acl.Version, s db.S
 			delete(e.opens, b.hash)
 			return known, e.storeVerdict(ctx, head, s, b, known)
 		}
-		if stands {
-			known.blocked = &wait.ref
-			e.keepOpen(b.hash, openCheck{head: head.Hash(), found: known, waits: []snapWait{*wait}})
+		if stands && known.verdict == snapLacking {
+			waits := []snapWait{*wait}
+			known.blocked = &waits[0]
+			e.keepOpen(b.hash, openCheck{head: head.Hash(), found: known, waits: waits})
 			return known, nil
 		}
 	}
@@ -156,7 +159,9 @@ func (e *Engine) checkComplete(ctx context.Context, chain []*acl.Version, s db.S
 			found.verdict, found.gap = snapLacking, true
 			found.changed = append(found.changed, r)
 			if at, ok := run.untied[r.device]; ok {
-				found.blocked = &at
+				if i := slices.IndexFunc(found.waits, func(w snapWait) bool { return w.ref == at }); i >= 0 {
+					found.blocked = &found.waits[i]
+				}
 			}
 		}
 	}
@@ -227,15 +232,19 @@ func claimsNothing(h *segment.SnapshotHeader) bool {
 }
 
 // countingSegment reads the segment r, which was found to count before. It returns nil if
-// it is gone, cannot be read (unread) or cannot be judged now.
+// it is gone or does not count, or if its file is there and cannot be read or judged now
+// (unread).
 func (e *Engine) countingSegment(ctx context.Context, chain []*acl.Version, s db.Scope, r segmentRef) (c *checked, unread bool, err error) {
 	raw, unread, err := e.coveredSegment(ctx, r)
 	if err != nil || raw == nil {
 		return nil, unread, err
 	}
 	prev, _ := prevOf(raw)
-	if c, err = e.verify(ctx, chain, r.device, s, r.seq, prev, raw); err != nil || c.verdict != accept {
+	if c, err = e.verify(ctx, chain, r.device, s, r.seq, prev, raw); err != nil {
 		return nil, false, err
+	}
+	if c.verdict != accept {
+		return nil, c.verdict == wait, nil
 	}
 	return c, false, nil
 }
@@ -244,8 +253,8 @@ func (e *Engine) countingSegment(ctx context.Context, chain []*acl.Version, s db
 // snapshot that lacks changes its own with these, and the segments they come from. If one
 // of them is gone, cannot be read or does not count now, it returns that one and no state,
 // and the snapshot must not be used. So it is without a file that leads from a removed
-// device's stream to its cutoff.
-func (e *Engine) completedState(ctx context.Context, chain []*acl.Version, s db.Scope, b *base, c *completeness) (*replica.Snapshot, []*checked, *segmentRef, error) {
+// device's stream to its cutoff. unread tells a file that is there from one that is gone.
+func (e *Engine) completedState(ctx context.Context, chain []*acl.Version, s db.Scope, b *base, c *completeness) (*replica.Snapshot, []*checked, *snapWait, error) {
 	if c.verdict != snapLacking {
 		return b.state, nil, nil, nil
 	}
@@ -254,12 +263,12 @@ func (e *Engine) completedState(ctx context.Context, chain []*acl.Version, s db.
 	}
 	var added []*checked
 	for _, r := range c.changed {
-		seg, _, err := e.countingSegment(ctx, chain, s, r)
+		seg, unread, err := e.countingSegment(ctx, chain, s, r)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		if seg == nil {
-			return nil, nil, &r, nil
+			return nil, nil, &snapWait{kind: waitFile, ref: r, unread: unread}, nil
 		}
 		added = append(added, seg)
 	}
@@ -534,17 +543,26 @@ func (e *Engine) leadsToCutoff(ctx context.Context, head *acl.Version, s db.Scop
 	return at == r, nil, nil
 }
 
-// stillCounts reports whether every stream that changed in the earlier result known still
-// counts: a device removed since may have another segment at its cutoff. wait says what is
-// missing to know. Streams of devices removed before were judged then.
+// stillCounts reports whether every stream the earlier result known rests on still counts:
+// a device removed since may have another segment at its cutoff. For a complete snapshot
+// these are all it names, as the one that leads to the cutoff may hold what it lacks; for
+// one that lacks changes, those with the changes. wait says what is missing to know.
+// Streams of devices removed before were judged then.
 func (e *Engine) stillCounts(ctx context.Context, chain []*acl.Version, s db.Scope, h *segment.SnapshotHeader, known *completeness) (stands bool, wait *snapWait, err error) {
-	seen := map[string]bool{}
+	devices := map[string]bool{}
 	for _, r := range known.changed {
-		if seen[r.device] || !removedSince(chain, known.at, r.device) {
+		devices[r.device] = true
+	}
+	if known.verdict == snapComplete {
+		for d, fr := range h.Streams {
+			devices[d] = fr.Seq > 0
+		}
+	}
+	for _, d := range slices.Sorted(maps.Keys(devices)) {
+		if !devices[d] || !removedSince(chain, known.at, d) {
 			continue
 		}
-		seen[r.device] = true
-		leads, w, err := e.leadsToCutoff(ctx, chain[len(chain)-1], s, frontierRef(s, r.device, h))
+		leads, w, err := e.leadsToCutoff(ctx, chain[len(chain)-1], s, frontierRef(s, d, h))
 		if err != nil {
 			return false, nil, err
 		}
@@ -572,6 +590,10 @@ func (e *Engine) replayOwnSegments(ctx context.Context, chain []*acl.Version, s 
 	for d := range b.hdr.Streams {
 		r := frontierRef(s, d, b.hdr)
 		walks[d] = &streamWalk{frontier: r, next: r}
+	}
+	// A rebuild must not bring back what fillBelow leaves out.
+	if err := e.rememberedInvalid(ctx, s, walks); err != nil {
+		return nil, nil, err
 	}
 	run := e.newReplay()
 	s0, err := e.completeBelow(ctx, chain, s, b)
@@ -696,6 +718,13 @@ func (e *Engine) completeBelow(ctx context.Context, chain []*acl.Version, s db.S
 		if err != nil || s0 == nil || !covers(b.hdr.Streams, s0.hdr.Streams) {
 			return nil, err
 		}
+		verdict, err := e.recallVerdict(ctx, chain, hash)
+		if err != nil || verdict == nil || verdict.verdict != snapComplete {
+			return nil, err
+		}
+		if stands, wait, err := e.stillCounts(ctx, chain, s, s0.hdr, verdict); err != nil || !stands || wait != nil {
+			return nil, err
+		}
 		return s0, nil
 	}
 	return nil, nil
@@ -800,6 +829,7 @@ func (e *Engine) fileArrived(ctx context.Context, w *snapWait) (bool, error) {
 		files, err := e.list(ctx, path)
 		if err != nil {
 			if unreadable(ctx, err) {
+				w.unread = true
 				return false, nil
 			}
 			return false, err
@@ -810,6 +840,7 @@ func (e *Engine) fileArrived(ctx context.Context, w *snapWait) (bool, error) {
 			}
 		}
 		if stamp == "" || stamp == w.stamp {
+			w.unread = false
 			return false, nil
 		}
 	}
@@ -817,6 +848,7 @@ func (e *Engine) fileArrived(ctx context.Context, w *snapWait) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	w.unread = unread
 	if !unread {
 		w.stamp = stamp
 	}
