@@ -204,7 +204,7 @@ func TestPinnedSnapshotReplayDifferent(t *testing.T) {
 	c := a.writeSnapshot(db.ScopeMembersCore, 1, mallory)
 	a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
 	a.writeSnapshot(db.ScopeMembersCore, 2, nil)
-	wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartReplayDifferent, SecurityWarning: true, Author: a.dev.ID})
+	j.wantContradiction(j.sync(), c.path, a.initialSnapshot(core), a, a)
 }
 
 // A covered segment that is in the folder but does not verify: the replay
@@ -364,7 +364,8 @@ func TestPinnedSnapshotSwappedReplacementDifferent(t *testing.T) {
 	a.tr.(*transport.Memory).Put(c.path, []byte("swapped"))
 	r := a.writeSnapshot(db.ScopeMembersCore, 2, mallory)
 	wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedSwapped, SecurityWarning: true, ReplacementIssues: []ReplacementIssue{
-		{Path: r.path, Reason: StartReplayDifferent, SecurityWarning: true, Author: a.dev.ID},
+		{Path: r.path, Reason: StartReplayDifferent, SecurityWarning: true, Author: a.dev.ID,
+			Contradiction: &Contradiction{Path: r.path, Author: a.dev.ID, BasePath: a.initialSnapshot(core), BaseAuthor: a.dev.ID}},
 	}})
 }
 

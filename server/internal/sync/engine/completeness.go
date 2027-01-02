@@ -23,8 +23,9 @@ import (
 // changes nothing.
 //
 // "Complete" is no proof of the content: a snapshot may still hold made-up values. What
-// was found is kept in completerecord.go. Nothing checks a snapshot yet (#996 to #999,
-// #686). Only the state of the device itself is checked in this way (fillbelow.go).
+// was found is kept in completerecord.go. A start or rebuild by the enrollment checkpoint
+// uses it (completedstart.go), nothing else does yet (#998, #999, #686). The state of the
+// device itself is checked in the same way (fillbelow.go).
 
 // snapVerdict says what the check of a snapshot against its own segments found.
 type snapVerdict int
@@ -112,7 +113,7 @@ func (e *Engine) checkComplete(ctx context.Context, chain []*acl.Version, s db.S
 	if err != nil {
 		return nil, err
 	}
-	if known != nil && (known.verdict == snapComplete || (known.final() && known.at == len(chain)-1)) {
+	if known != nil && known.final() && known.at == len(chain)-1 {
 		delete(e.opens, b.hash)
 		return known, nil
 	}
@@ -135,7 +136,7 @@ func (e *Engine) checkComplete(ctx context.Context, chain []*acl.Version, s db.S
 			delete(e.opens, b.hash)
 			return known, e.storeVerdict(ctx, head, s, b, known)
 		}
-		if stands {
+		if stands && known.verdict == snapLacking {
 			known.blocked = &wait.ref
 			e.keepOpen(b.hash, openCheck{head: head.Hash(), found: known, waits: []snapWait{*wait}})
 			return known, nil
@@ -534,17 +535,26 @@ func (e *Engine) leadsToCutoff(ctx context.Context, head *acl.Version, s db.Scop
 	return at == r, nil, nil
 }
 
-// stillCounts reports whether every stream that changed in the earlier result known still
-// counts: a device removed since may have another segment at its cutoff. wait says what is
-// missing to know. Streams of devices removed before were judged then.
+// stillCounts reports whether every stream the earlier result known rests on still counts:
+// a device removed since may have another segment at its cutoff. For a complete snapshot
+// these are all it names, as the one that leads to the cutoff may hold what it lacks; for
+// one that lacks changes, those with the changes. wait says what is missing to know.
+// Streams of devices removed before were judged then.
 func (e *Engine) stillCounts(ctx context.Context, chain []*acl.Version, s db.Scope, h *segment.SnapshotHeader, known *completeness) (stands bool, wait *snapWait, err error) {
-	seen := map[string]bool{}
+	devices := map[string]bool{}
 	for _, r := range known.changed {
-		if seen[r.device] || !removedSince(chain, known.at, r.device) {
+		devices[r.device] = true
+	}
+	if known.verdict == snapComplete {
+		for d, fr := range h.Streams {
+			devices[d] = fr.Seq > 0
+		}
+	}
+	for _, d := range slices.Sorted(maps.Keys(devices)) {
+		if !devices[d] || !removedSince(chain, known.at, d) {
 			continue
 		}
-		seen[r.device] = true
-		leads, w, err := e.leadsToCutoff(ctx, chain[len(chain)-1], s, frontierRef(s, r.device, h))
+		leads, w, err := e.leadsToCutoff(ctx, chain[len(chain)-1], s, frontierRef(s, d, h))
 		if err != nil {
 			return false, nil, err
 		}
@@ -694,6 +704,13 @@ func (e *Engine) completeBelow(ctx context.Context, chain []*acl.Version, s db.S
 		}
 		s0, err := e.openSnapshot(ctx, s, raw)
 		if err != nil || s0 == nil || !covers(b.hdr.Streams, s0.hdr.Streams) {
+			return nil, err
+		}
+		verdict, err := e.recallVerdict(ctx, chain, hash)
+		if err != nil || verdict == nil || verdict.verdict != snapComplete {
+			return nil, err
+		}
+		if stands, wait, err := e.stillCounts(ctx, chain, s, s0.hdr, verdict); err != nil || !stands || wait != nil {
 			return nil, err
 		}
 		return s0, nil

@@ -227,6 +227,12 @@ func TestReplayForgedSnapshot(t *testing.T) {
 	if res.Verdict != ReplayDifferent || res.Diff == nil || *res.Diff != want {
 		t.Fatalf("result %+v, want difference %v", res, want)
 	}
+	// The difference has the snapshot checked against its own segments, and only that is
+	// remembered: nothing is missing in it.
+	if got := a.verdicts(); got != "complete 0 0" {
+		t.Errorf("stored %q", got)
+	}
+	a.exec(`DELETE FROM sync_snapshot_verdicts`)
 	if after := a.dumpAll(); after != before {
 		t.Fatal("database changed by the replay check")
 	}

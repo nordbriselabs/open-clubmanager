@@ -1,8 +1,9 @@
 # ADR 0015: Snapshots that lack changes they claim to hold
 
-- **Status:** Accepted; the check of section 1 is built (#995), and each device completes its
-  own state (section 6, first part of #996). Nothing uses the record of snapshots yet
-  (#686, rest of #996, #997 to #999)
+- **Status:** Accepted; the check of section 1 is built (#995), each device completes its
+  own state (section 6, first part of #996), and a start by the checkpoint uses and compares
+  completed states (sections 2 and 3, first part of #997). The rest follows with #686, #996,
+  #997, #998 and #999
 - **Date:** 2027-01-01
 - **Issue:** #685
 - **Refines:** §8.4, §15.1, §15.2 and §17.4 of the
@@ -196,14 +197,22 @@ lacks and whose segment is gone.
 
 The same rule serves a start without an entry if **all** candidates are open. Replaced ones
 are left out as a start. The oldest of the rest is checked against the older ones it covers, as
-above, and compared with every valid snapshot that covers it. If one differs, the scope stays incomplete and the files are named. Otherwise it starts from the
-oldest, with the notice. Two snapshots of which neither covers the other cannot be compared;
+above, and compared with every valid snapshot that covers it. If one differs, the scope stays
+incomplete and the files are named. Otherwise it starts from the oldest, with the notice. Two snapshots of which neither covers the other cannot be compared;
 then only the notice remains.
 
 A **pinned** snapshot that is open is compared with the later ones in the same way, as it may
 have been named by an old app version. If one differs, the scope stays incomplete. No other
 snapshot takes its place: that would be up to the word of its author. A new invitation by an
 updated admin device helps, as it names a better one (section 5).
+
+*(Built with the first part of #997:)* the comparison of the completed states, the start from a
+completed pinned snapshot or replacement, the notice, and the warning that names both. A rebuild
+with an entry loads its base in the same way, as it makes the same comparison. An S0 or a base
+that lacks the changes of a segment that is gone is not used (section 1); an S0 is passed over
+then, as if its own file were gone. **Not built yet:** the rules for a replaced S0 and for an
+open snapshot against older and later ones, and going on after a refused candidate. Until then an
+S0 that is open and differs counts as a contradiction, which starts nothing.
 
 **What the exception for a replaced S0 costs.** It hides no loss of anything S0 holds, as the
 snapshot that is used is itself checked against S0, and not only the one that replaced it. It can
@@ -263,8 +272,8 @@ part in the check.
 
 **The same comparison as on the new device.** Before the device names a snapshot, also a complete
 or an own one, it makes the comparison of section 3 with the oldest snapshots in the folder, as
-the new device will: without remembered verdicts, as that one has none. If that would stop it, the approval fails before anything is
-written. **Limit:** if somebody deletes a segment that X lacks and a good snapshot holds, X
+the new device will: without remembered verdicts, as that one has none. If that would stop it,
+the approval fails before anything is written. **Limit:** if somebody deletes a segment that X lacks and a good snapshot holds, X
 becomes open and contradicts the good one. Unless X is replaced, nobody can be admitted until the
 file is back or the author of X is removed.
 
@@ -312,9 +321,10 @@ Own streams are left to the existing read-back.
 - **That the check ran holds under every later version of the chain** it ran under. Unlike a
   verdict about a snapshot, it is used for no other state, and a later version adds nothing to
   what the device could judge: a removal only makes segments stop counting, which the rebuild
-  handles. What could not be judged is a gap and is looked at again. Whether a remembered
-  "complete" still holds after the removal of a device is **not** decided by this. The first
-  use of `sync_snapshot_verdicts` has to settle it here.
+  handles. What could not be judged is a gap and is looked at again. A remembered
+  "complete" of a snapshot is different *(settled with #997)*: after the removal of a device
+  it holds only if the position the snapshot names leads on to the cutoff. Otherwise the
+  snapshot is checked anew, and is open at best.
 - **Above a gap.** What was applied above a missing file stays, also if that file turns out to
   be invalid, which would have ended the stream (section 1). An honest snapshot never covers an
   invalid segment (§13.2), and the base names the later ones itself. If the device remembers

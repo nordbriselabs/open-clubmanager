@@ -610,7 +610,7 @@ func TestCompletenessOfAnOwnSnapshot(t *testing.T) {
 	a.wantCheck(b, snapComplete, nil, nil)
 }
 
-// The check is made by nobody yet: a sync makes none and stores nothing.
+// A device that has its data already makes no check in a sync and stores nothing.
 func TestCompletenessNotPartOfASync(t *testing.T) {
 	t.Parallel()
 	_, a, b, _, _ := corrected(t)

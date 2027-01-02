@@ -60,6 +60,8 @@ type base struct {
 	// branches is the branchState it was judged with. If that has changed when it is
 	// loaded, it is due to be checked.
 	branches string
+	// completion is set once it was checked against its own segments (complete).
+	completion *completion
 }
 
 // snapUse says what examineSnapshot checks a snapshot for. The zero value is
@@ -117,10 +119,16 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *check
 		// registry order, so members.core is already in place for the others.
 		return replica.RecordSnapshotMarks(ctx, tx, s, b.hdr.DeviceID, b.state)
 	})
+	if errors.As(err, new(errGapLost)) {
+		return false, nil // the next sync starts over
+	}
 	if err != nil {
 		return false, err
 	}
 	rep.Loaded = append(rep.Loaded, s)
+	if n := baseNotice(s, b); n != nil {
+		rep.Bases = append(rep.Bases, *n)
+	}
 	return true, nil
 }
 
@@ -321,7 +329,8 @@ func (e *Engine) rebuildNeed(ctx context.Context, head *acl.Version, s db.Scope,
 // errGapLost is returned inside the rebuild transaction when a stream does
 // not reach its target after the verified segments of the gap were applied, or
 // when values of this device would be lost (rebuildScopes, completeOutbox);
-// the transaction is rolled back and nothing is reset.
+// the transaction is rolled back and nothing is reset. So it is, also on joining, if
+// the ACL changed before the changes the base lacks were added (addMissing).
 type errGapLost struct{ scope db.Scope }
 
 func (e errGapLost) Error() string {
@@ -360,9 +369,10 @@ func (e *Engine) closeGap(ctx context.Context, tx *sql.Tx, head *acl.Version, s 
 	return nil
 }
 
-// loadBase applies a verified snapshot in tx and records the stream
-// positions it covers. This device's own stream is skipped: its position is
-// the next seq to write, and its own ops are re-applied from history.
+// loadBase applies a verified snapshot in tx, with the changes it was found to
+// lack (addMissing), and records the stream positions it covers. This device's
+// own stream is skipped: its position is the next seq to write, and its own ops
+// are re-applied from history.
 func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) error {
 	a := replica.NewApplier(ctx, tx)
 	if err := a.Load(s, b.state); err != nil {
@@ -419,7 +429,10 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 	if _, err := a.RetryPending([]db.Scope{s}); err != nil {
 		return err
 	}
-	return a.Finish()
+	if err := a.Finish(); err != nil {
+		return err
+	}
+	return e.addMissing(ctx, tx, s, b)
 }
 
 // findSnapshot returns the verified snapshot to start a scope from, or nil,

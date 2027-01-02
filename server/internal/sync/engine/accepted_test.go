@@ -337,6 +337,11 @@ func TestReplayFromTaintedBase(t *testing.T) {
 	s.a.admitPinned(e, acl.RoleBoard, pinSnapshot(t, s.mem, &base{path: first, hdr: &segment.SnapshotHeader{Streams: fr}}, nil))
 	e.neverFills() // it would read the files below its base
 	e.sync()
+	// As an app version before #997, which did not read them for the start either.
+	if got := e.voids(s.c, core); got == "" {
+		t.Error("the check of the pinned snapshot found no void segment")
+	}
+	e.exec(`DELETE FROM sync_void_runs`)
 	if got := e.rows(`SELECT snapshot, accepted FROM sync_scopes WHERE scope = ?`, core); !strings.Contains(got, first) || !strings.Contains(got, "accepted=accepted") || e.voids(s.c, core) != "" {
 		t.Fatalf("e started from %s, void segments %q", got, e.voids(s.c, core))
 	}
