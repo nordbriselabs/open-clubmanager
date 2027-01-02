@@ -101,6 +101,9 @@ type Engine struct {
 	// baseWaits holds, by ACL head and hash of a base remembered as complete, what has to
 	// arrive before it makes sense to ask again whether that holds after a removal.
 	baseWaits map[string][]snapWait
+	// otherBases holds, by hash of the base, the size and time of another file at its path
+	// that baseComplete read.
+	otherBases map[string]string
 	// fillFinds holds, by scope, the void and the invalid segments fillBelow found until
 	// they are stored.
 	fillFinds map[db.Scope]unstoredFinds

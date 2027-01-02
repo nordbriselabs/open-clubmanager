@@ -226,8 +226,9 @@ are, no snapshot that is known to lack changes is an S0, also if the device star
   of the stream did not sign, or a position that does not lead to the cutoff of a removed device.
   So each open segment is named with its stream, its position and the reason. Of the missing
   ones that is only the **topmost missing one per stream**, as no hash leads further down. Once
-  that is back, the next one may be named. At most 100 are listed, missing files first, with the
-  number of the rest: a device that may write can add any number that have to wait.
+  that is back, the next one may be named. At most 100 are listed, with the number of the
+  rest: missing files first, then wrong signatures and positions, which may point to a
+  manipulation. A device that may write can add any number of the others.
 - If a device was removed since the base was found complete, that has to be confirmed once from its
   file and the way to the cutoff. While a file is missing for that, the notice is there. Without a
   removal the file of the base is not needed.

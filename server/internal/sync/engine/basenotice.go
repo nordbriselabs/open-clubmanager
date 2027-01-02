@@ -70,10 +70,12 @@ const maxOpenSegments = 100
 
 // openSegments returns the segments of waits, each once, and how many it left out. Those
 // whose files are missing come first, as somebody can bring them back. Of each stream only
-// the topmost missing one is known: no hash leads further down.
+// the topmost missing one is known: no hash leads further down. Then come the reasons that
+// may point to a manipulation, also at most one per stream and snapshot. Of the others there
+// can be any number, and they must not push these out.
 func openSegments(waits ...snapWait) (out []OpenSegment, more int) {
 	seen := map[OpenSegment]bool{}
-	var others []OpenSegment
+	var suspect, others []OpenSegment
 	for _, w := range waits {
 		reason := OpenUnclear
 		switch w.kind {
@@ -95,13 +97,16 @@ func openSegments(waits ...snapWait) (out []OpenSegment, more int) {
 			continue
 		}
 		seen[o] = true
-		if w.kind == waitFile {
+		switch w.kind {
+		case waitFile:
 			out = append(out, o)
-		} else {
+		case waitSignature, waitCutoff:
+			suspect = append(suspect, o)
+		default:
 			others = append(others, o)
 		}
 	}
-	out = append(out, others...)
+	out = slices.Concat(out, suspect, others)
 	if more = len(out) - maxOpenSegments; more > 0 {
 		return slices.Clone(out[:maxOpenSegments]), more
 	}

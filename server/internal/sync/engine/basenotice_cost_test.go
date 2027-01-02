@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -109,6 +110,70 @@ func TestKnownCompleteBaseAfterARemovalWithoutFiles(t *testing.T) {
 			putBack()
 			wantNotice(t, e.sync())
 		})
+	}
+}
+
+// A position that does not lead to the cutoff of the removed device ends what was known about
+// the base for good: the notice is there, and nothing is read for it again.
+func TestKnownCompleteBaseOverAForkOfARemovedDevice(t *testing.T) {
+	t.Parallel()
+	c := newVoidClub(t, acl.RoleBoard)
+	c.write("ccc")
+	syncAll(c.a, c.r)
+	base, _ := c.r.sealSnapshot(core, hlcAt(time.Now(), 1), nil, map[string]segment.Frontier{c.w.dev.ID: {Seq: 2, Hash: ptrTo(wire.Hash([]byte("made up")))}})
+	c.remove(c.a.initialSnapshot(core))
+	c.remove(c.path(2))
+	e := c.a.pins(base)
+	e.believesComplete(base)
+	wantNotice(t, e.sync())
+	c.removeW()
+	for range 2 {
+		rep, reads := e.idle()
+		if len(rep.Bases) != 1 || !rep.Bases[0].MayLack || rep.Bases[0].Path != base || e.coreBase() != base {
+			t.Fatalf("notices %+v, from %q", rep.Bases, e.coreBase())
+		}
+		if reads != 0 {
+			t.Errorf("%d files read by an idle sync", reads)
+		}
+	}
+}
+
+// Another file at the place of the base is read once, and again only when it changes.
+func TestForeignFileAtTheBaseIsReadOnce(t *testing.T) {
+	t.Parallel()
+	c, e, base := knownComplete(t)
+	c.removeW()
+	putBack := c.remove(base)
+	c.mem.Put(base, []byte("another file"))
+	for range 2 {
+		rep, reads := e.idle()
+		if len(rep.Bases) != 1 || !rep.Bases[0].MayLack {
+			t.Errorf("notices %+v", rep.Bases)
+		}
+		if reads != 0 {
+			t.Errorf("%d files read by an idle sync", reads)
+		}
+	}
+	putBack()
+	wantNotice(t, e.sync())
+}
+
+// Nobody can push the reasons that point to a manipulation out of the list.
+func TestOpenSegmentsKeepManipulation(t *testing.T) {
+	t.Parallel()
+	var waits []snapWait
+	for seq := range uint64(maxOpenSegments + 20) {
+		waits = append(waits, snapWait{kind: waitApp, ref: segmentRef{"w", core, seq + 2, ""}})
+	}
+	waits = append(waits, snapWait{kind: waitSignature, ref: segmentRef{"x", core, 4, ""}},
+		snapWait{kind: waitCutoff, ref: segmentRef{"y", core, 5, ""}}, snapWait{kind: waitFile, ref: segmentRef{"w", core, 1, ""}})
+	open, more := openSegments(waits...)
+	var first []string
+	for _, o := range open[:3] {
+		first = append(first, o.Reason)
+	}
+	if len(open) != maxOpenSegments || more != 23 || !slices.Equal(first, []string{OpenMissing, OpenSignature, OpenCutoff}) {
+		t.Errorf("%d segments, %d more, first %v", len(open), more, first)
 	}
 }
 

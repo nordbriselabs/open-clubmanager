@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -162,9 +163,32 @@ func (e *Engine) baseComplete(ctx context.Context, chain []*acl.Version, s db.Sc
 		}
 		delete(e.baseWaits, key)
 	}
-	h, err := e.baseHeader(ctx, path, hash)
-	if err != nil || h == nil {
-		return false, err
+	// Another file at the place of the base is not read again until its size or time changes,
+	// as in fileArrived.
+	files, err := e.list(ctx, path)
+	if err != nil {
+		return false, ctx.Err()
+	}
+	stamp := ""
+	for _, f := range files {
+		if f.Path == path {
+			stamp = fmt.Sprintf("%d %s", f.Size, f.ModTime)
+		}
+	}
+	if stamp == "" || e.otherBases[hash] == stamp {
+		return false, nil
+	}
+	raw, err := e.get(ctx, path)
+	if err != nil {
+		return false, ctx.Err()
+	}
+	h := headerOf(raw, hash)
+	if h == nil {
+		if e.otherBases == nil {
+			e.otherBases = map[string]string{}
+		}
+		e.otherBases[hash] = stamp
+		return false, nil
 	}
 	stands, wait, err := e.stillCounts(ctx, chain, s, h, known)
 	if err != nil {
