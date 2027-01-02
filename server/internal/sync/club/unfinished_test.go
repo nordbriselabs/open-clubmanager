@@ -20,11 +20,11 @@ type unreadFolder struct {
 
 var errRead = errors.New("input/output error")
 
-func (f unreadFolder) Get(ctx context.Context, path string) ([]byte, error) {
+func (f unreadFolder) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
 	if path == f.get {
 		return nil, errRead
 	}
-	return f.Transport.Get(ctx, path)
+	return f.Transport.GetLimited(ctx, path, limit)
 }
 
 func (f unreadFolder) List(ctx context.Context, prefix string) ([]transport.FileInfo, error) {

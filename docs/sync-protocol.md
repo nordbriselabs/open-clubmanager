@@ -365,6 +365,15 @@ versioned in the protocol.
 `club.json.sig` contains the Ed25519 signature of the root key over the bytes
 of `club.json`, as b64.
 
+**Size.** `club.json` has at most 1 MiB and `club.json.sig` at most 4 KiB *(since #704)*.
+Readers stop reading there. A larger file counts as an invalid `club.json`, not as a
+missing one, and the folder is not offered as a club. Only regular files are read; anything
+else with one of the names counts as missing. A device MUST NOT create a club with a larger
+`club.json`. All fields but `name` have a fixed size and take less than 500 bytes. The name is
+part of the name of the club's folder, which has at most 255 characters on the usual systems,
+so it takes at most a few KiB. The rest is room for later fields, and in the signature file
+for white space.
+
 A device joining a club MUST pin `club_id` and `root_sign_pub` locally and MUST
 refuse any later `club.json` with different values.
 
@@ -4318,8 +4327,8 @@ type Transport interface {
     // GetLimited reads at most limit bytes and fails with ErrTooLarge for a
     // larger file; it stops after limit+1 bytes, also when the file grew after
     // List. Used for files with a size limit: checkpoints (ADR 0005), ACL
-    // versions (§8.1), key files (§9), segments and snapshots (§11.2), and the
-    // files of a join (§17.2).
+    // versions (§8.1), key files (§9), segments and snapshots (§11.2), the
+    // files of a join (§17.2), and club.json (§7).
     GetLimited(ctx context.Context, path string, limit int64) ([]byte, error)
     // Create writes a new file. It MUST fail with ErrExists if the path exists,
     // and with ErrBlocked if something else stands in place of a directory.
@@ -4357,7 +4366,8 @@ Because files are immutable, transports do not need locking.
   next sync. A new identity alone is no error, because network drives and
   cloud clients may change it at any time.
 - After a `Create` the device compares again. If the folder moved meanwhile,
-  the write counts only if the file is in the folder at the path.
+  the write counts only if the file is in the folder at the path. The same
+  holds if the file existed already.
 - Limit: files a device wrote before its folder was moved are not written
   again. If the sync client had not uploaded them and makes the folder anew,
   they exist only in the moved folder.

@@ -9,9 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
-	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
 var (
@@ -158,17 +157,15 @@ func inspectFolder(path string) (*FolderInfo, error) {
 	return info, nil
 }
 
-// readClub returns the club whose valid, root-signed club.json is in dir.
+// readClub returns the club whose valid, root-signed club.json is in dir. It reads like
+// sync does, so anything but a regular file or one that is too large is no club.
 func readClub(dir string) *ClubRef {
-	raw, err := os.ReadFile(filepath.Join(dir, layout.Genesis))
+	lf, err := transport.OpenLocalFolder(dir)
 	if err != nil {
 		return nil
 	}
-	sig, err := os.ReadFile(filepath.Join(dir, layout.GenesisSig))
-	if err != nil {
-		return nil
-	}
-	g, err := acl.ParseGenesis(raw, sig)
+	defer lf.Close()
+	g, err := readGenesis(context.Background(), lf)
 	if err != nil {
 		return nil
 	}
