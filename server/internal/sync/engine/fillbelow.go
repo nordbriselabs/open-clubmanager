@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -96,13 +97,23 @@ func (e *Engine) fillForStart(ctx context.Context, chain []*acl.Version, s db.Sc
 		return false, err
 	}
 	if slices.Contains(scopes, s) {
-		if _, err := e.fillBelow(ctx, chain, s, scopes); err != nil {
+		n, err := e.fillBelow(ctx, chain, s, scopes)
+		if n > 0 || err != nil {
+			e.startFilled.Store(true)
+		}
+		if err != nil {
 			return false, err
 		}
 	}
 	st, err := e.filledState(ctx, chain, s)
 	return st.done, err
 }
+
+// TakeFilled reports whether Approve or ResumeApprovals may have applied missing changes
+// since the last call, also in a run that failed later on. An erasure may be among them, so
+// the caller then has to checkpoint the WAL (ADR 0004 section 2.2). Sync reports its own in
+// Report.Filled.
+func (e *Engine) TakeFilled() bool { return e.startFilled.Swap(false) }
 
 // fillBelow applies the changes of other devices that scope s lacks below its positions,
 // and returns the number of segments they come from. It reads the folder if the scope was
@@ -111,6 +122,10 @@ func (e *Engine) fillForStart(ctx context.Context, chain []*acl.Version, s db.Sc
 // cannot be read, or a segment that cannot be judged, stops nothing else: what the hashes
 // lead to is applied, and the scope counts as looked at. An error is one of the database
 // or the end of ctx, and the scope is then looked at again.
+//
+// The void segments found on the way are recorded with the changes. They need not lie below
+// a base that can be read, unlike for rememberBaseFinds: the hashes lead to them from the
+// position of the device itself.
 //
 // The changes are applied in one transaction. If they are too large to be kept in memory
 // (maxKeptBytes), it takes several, each with whole segments, and the scope counts as
@@ -130,12 +145,16 @@ func (e *Engine) fillBelow(ctx context.Context, chain []*acl.Version, s db.Scope
 			if over, err := e.waitOver(ctx, head, s, waits); err != nil || !over {
 				return 0, err
 			}
+			// waitOver tells of an arrived file only once: if this fails, the next call
+			// looks without it.
+			delete(e.fillWaits, s)
 		}
 	}
 	found, run, err := e.belowPositions(ctx, chain, s)
 	if err != nil {
 		return 0, err
 	}
+	voids := e.keepVoids(s, head.Hash(), run.voids)
 	// By their clocks, so that a row is there before a change or an erasure of it.
 	refs := slices.Clone(found.changed)
 	slices.SortFunc(refs, func(a, b segmentRef) int {
@@ -161,6 +180,11 @@ func (e *Engine) fillBelow(ctx context.Context, chain []*acl.Version, s db.Scope
 			if ok, err = onHead(ctx, tx, head.Hash()); err != nil || !ok {
 				return err
 			}
+			for _, d := range slices.Sorted(maps.Keys(voids)) {
+				if err := addRuns(ctx, tx, d, s, voids[d]); err != nil {
+					return err
+				}
+			}
 			if len(part) > 0 {
 				if err := e.fillIn(ctx, tx, s, part, scopes); err != nil {
 					return err
@@ -178,6 +202,7 @@ func (e *Engine) fillBelow(ctx context.Context, chain []*acl.Version, s db.Scope
 		if !ok {
 			return n, nil
 		}
+		delete(e.fillVoids, s)
 		n += len(part)
 		if last {
 			break
@@ -187,7 +212,32 @@ func (e *Engine) fillBelow(ctx context.Context, chain []*acl.Version, s db.Scope
 		e.fillWaits = map[db.Scope][]snapWait{}
 	}
 	e.fillWaits[s] = found.waits
+	if len(voids) > 0 {
+		return n, e.explainVoids(ctx, chain)
+	}
 	return n, nil
+}
+
+// unstoredVoids are void segments found under the ACL head, by device.
+type unstoredVoids struct {
+	head     string
+	byDevice map[string][]voidSegment
+}
+
+// keepVoids adds to found what is not stored yet of an earlier search of scope s under the
+// same head, and keeps all of it until it is stored: if that fails, the files may be gone
+// the next time.
+func (e *Engine) keepVoids(s db.Scope, head string, found map[string][]voidSegment) map[string][]voidSegment {
+	if earlier, ok := e.fillVoids[s]; ok && earlier.head == head {
+		for d, voids := range earlier.byDevice {
+			found[d] = append(found[d], voids...)
+		}
+	}
+	if e.fillVoids == nil {
+		e.fillVoids = map[db.Scope]unstoredVoids{}
+	}
+	e.fillVoids[s] = unstoredVoids{head: head, byDevice: found}
+	return found
 }
 
 // belowPositions makes the check of checkComplete for the state of scope s itself: with
@@ -262,6 +312,9 @@ func (e *Engine) unappliedStreams(ctx context.Context, s db.Scope) (map[string]*
 			w.voids = append(w.voids, r)
 		}
 	}
+	if err := e.rememberedInvalid(ctx, s, walks); err != nil {
+		return nil, err
+	}
 	for d, w := range walks {
 		for w.applied[w.stop+1] {
 			w.stop++
@@ -271,6 +324,29 @@ func (e *Engine) unappliedStreams(ctx context.Context, s db.Scope) (map[string]*
 		}
 	}
 	return walks, nil
+}
+
+// rememberedInvalid adds to walks the segments of scope s that were found invalid below any
+// base (sync_base_invalid). The record does not say of which branch of the stream it is. That
+// matters only while a file is missing, and then it is better to wait for it than to take
+// changes that may not count.
+func (e *Engine) rememberedInvalid(ctx context.Context, s db.Scope, walks map[string]*streamWalk) error {
+	rows, err := e.DB.QueryContext(ctx, `SELECT DISTINCT device_id, seq FROM sync_base_invalid WHERE scope = ?`, s)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var seq uint64
+		if err := rows.Scan(&d, &seq); err != nil {
+			return err
+		}
+		if w := walks[d]; w != nil {
+			w.invalid = append(w.invalid, seq)
+		}
+	}
+	return rows.Err()
 }
 
 // fillIn applies the segments segs, in the order of their clocks, in tx. The device owes

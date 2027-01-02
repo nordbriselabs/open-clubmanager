@@ -317,7 +317,8 @@ Own streams are left to the existing read-back.
   use of `sync_snapshot_verdicts` has to settle it here.
 - **Above a gap.** What was applied above a missing file stays, also if that file turns out to
   be invalid, which would have ended the stream (section 1). An honest snapshot never covers an
-  invalid segment (§13.2), and the base names the later ones itself.
+  invalid segment (§13.2), and the base names the later ones itself. If the device remembers
+  an invalid segment in the part it cannot read, it applies nothing above it.
 - **Void segments** the device finds below its base are recorded, as by every other check that
   reads them ([ADR 0010](0010-own-stream-after-lost-acl-branch.md), section 4). From then on the
   base and the snapshots that cover them need their proof. Without a good snapshot to replay

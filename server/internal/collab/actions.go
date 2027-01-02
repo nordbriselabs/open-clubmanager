@@ -892,6 +892,10 @@ func (s *Service) approve(ctx context.Context, deviceID, safetyCode string) (*cl
 	}
 	defer done()
 	ap, err := eng.Approve(ctx, deviceID, normalizeCode(safetyCode))
+	// Whatever became of the approval: it may have taken missed changes first.
+	if eng.TakeFilled() {
+		checkpointWAL(ctx, eng, "an approval")
+	}
 	if ap != nil || errors.Is(err, club.ErrTooManyAttempts) {
 		s.dropRequest(deviceID)
 	}

@@ -579,7 +579,6 @@ func TestBaseInvalidRestore(t *testing.T) {
 			if reason := e.restoreBackup(backup); reason != "" {
 				t.Fatal(reason)
 			}
-			e.neverFills() // segment 3 would count without the file of segment 2
 			if got := c.baseInvalids(e); got != "seq=2 \n" {
 				t.Errorf("recorded %q", got)
 			}

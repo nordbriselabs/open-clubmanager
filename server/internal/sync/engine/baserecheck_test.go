@@ -384,9 +384,15 @@ func TestLackingBaseVouchedByItself(t *testing.T) {
 				t.Fatalf("incomplete %v, rebuilt %v, base %s", rep.Incomplete, rep.Rebuilt, s.d.coreBase())
 			}
 			old := s.d.snapshotsBy(core, s.d.dev.ID)
+			if len(old) == 0 {
+				t.Fatal("no snapshot of the old state to check")
+			}
 			putBack()
-			if s.d.sync(); !s.d.has(members[0]) || s.d.basesDue() != 0 {
-				t.Errorf("member %v, %d due", s.d.has(members[0]), s.d.basesDue())
+			// The member alone proves nothing: it may be taken from its segment as well
+			// (fillbelow.go).
+			rep := s.d.sync()
+			if !slices.Contains(rep.Rebuilt, core) || s.d.coreBase() == path || !s.d.has(members[0]) || s.d.basesDue() != 0 {
+				t.Errorf("rebuilt %v, base %s, member %v, %d due", rep.Rebuilt, s.d.coreBase(), s.d.has(members[0]), s.d.basesDue())
 			}
 			for _, p := range old {
 				if n := s.d.count(`SELECT COUNT(*) FROM sync_own_snapshots WHERE path = ?`, p); n != 0 {

@@ -328,6 +328,9 @@ type streamWalk struct {
 	stop    uint64
 	applied map[uint64]bool
 	voids   []voidRun
+	// invalid are segments remembered as invalid (rememberedInvalid). Nothing above one
+	// counts while it cannot be read or judged.
+	invalid []uint64
 }
 
 // pass moves w over the next segments if they need not be read, as their record tells
@@ -367,6 +370,8 @@ type snapReplay struct {
 	untied map[string]segmentRef
 	// clocks are the first HLCs of the segments that changed something.
 	clocks map[segmentRef]string
+	// voids are the void segments read, by device.
+	voids map[string][]voidSegment
 	// kept is the uncompressed size of the changes in memory, and limit its bound.
 	kept, limit int
 }
@@ -421,6 +426,9 @@ func (e *Engine) walk(ctx context.Context, chain []*acl.Version, s db.Scope, w *
 		}
 		if raw == nil {
 			// No hash leads further down.
+			if slices.ContainsFunc(w.invalid, func(seq uint64) bool { return seq <= r.seq }) {
+				run.refuse(w)
+			}
 			w.waits = append(w.waits, snapWait{kind: waitFile, ref: r, unread: unread})
 			w.next = segmentRef{}
 			return nil
@@ -465,7 +473,11 @@ func (e *Engine) walk(ctx context.Context, chain []*acl.Version, s db.Scope, w *
 			}
 			w.counts = append(w.counts, seg)
 		case void:
+			run.voids[r.device] = append(run.voids[r.device], c.voidSegment())
 		case wait:
+			if slices.Contains(w.invalid, r.seq) {
+				run.refuse(w)
+			}
 			w.waits = append(w.waits, e.waitFor(head, h, r))
 		default:
 			if !c.signed {
@@ -546,7 +558,8 @@ func (e *Engine) stillCounts(ctx context.Context, chain []*acl.Version, s db.Sco
 }
 
 func (e *Engine) newReplay() *snapReplay {
-	run := &snapReplay{read: map[segmentRef]bool{}, off: map[string]bool{}, untied: map[string]segmentRef{}, clocks: map[segmentRef]string{}, limit: maxKeptBytes}
+	run := &snapReplay{read: map[segmentRef]bool{}, off: map[string]bool{}, untied: map[string]segmentRef{}, clocks: map[segmentRef]string{},
+		voids: map[string][]voidSegment{}, limit: maxKeptBytes}
 	if e.keepBytes > 0 {
 		run.limit = e.keepBytes
 	}

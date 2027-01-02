@@ -1670,10 +1670,17 @@ of the pull:
   access list it did it under (`sync_scopes.filled_acl`, [§20](#20-local-state)). Until
   then it MUST NOT write a snapshot of the scope or name one in an enrollment checkpoint.
   An approval looks first.
-- A segment that is missing, cannot be read, or cannot be judged yet stops nothing else.
-  What lies above it is applied, and the scope counts as looked at. The device goes on
-  writing snapshots and approving, as every other device finds the same gap. It looks
-  again once that file, key or ACL version is there, and once after a restart.
+- A void segment it reads on the way is recorded like one below the own base
+  ([§15.1](#151-snapshots)), in the same transaction and before an approval chooses a
+  snapshot. The file of the base is not needed: the hashes lead there from the device's own
+  position.
+- An invalid segment ends the stream before it, so nothing above it is applied. That also
+  holds for one that is remembered as invalid (`sync_base_invalid`), below whatever base it
+  was found, while it cannot be read or judged. The device waits for the file then.
+- Otherwise a segment that is missing, cannot be read, or cannot be judged yet stops
+  nothing else. What lies above it is applied, and the scope counts as looked at. The
+  device goes on writing snapshots and approving, as every other device finds the same
+  gap. It looks again once that file, key or ACL version is there, and once after a restart.
 - A scope without a starting state or with a pending rebuild waits for these. A scope
   marked as not verified is completed too; its mark stays, and no ordinary snapshot is
   written.
@@ -2636,7 +2643,9 @@ prevents duplicates whenever it can see them.
     its frontier and the void segment, is missing or half synced, the chain
     cannot be followed. The find is then kept in memory only and recorded once
     the files are back. If the app is restarted before that and the void
-    segment's file is gone by then, it is forgotten.
+    segment's file is gone by then, it is forgotten. That does not concern what the
+    device finds while it looks for changes missing below its positions: it follows
+    the chain from its own position ([§8.4](#84-rollback-protection)).
   - **Invalid segments below the own base.** *(Added with #925, without a new
     format, sync schema or protocol version; the record is local.)* An honest
     device writes no snapshot over an invalid segment, with one exception: an app
@@ -2660,8 +2669,10 @@ prevents duplicates whenever it can see them.
     decides about S0, and while the base is due to be checked and the stream cannot be
     read in full also about two more things ([§8.3](#83-concurrent-acl-edits), "Bases
     from before the rule"): the base stays due, and other snapshots that cover the
-    segment are not checkable. Otherwise receiving, rebuilding and the device's own
-    snapshots go on as without it. The limit named for void segments holds here too.
+    segment are not checkable. And a device that looks for changes missing below its
+    positions takes none from above the segment while that cannot be read, whatever
+    its base is ([§8.4](#84-rollback-protection)). Otherwise receiving, rebuilding
+    and the device's own snapshots go on as without it. The limit named for void segments holds here too.
     **Limit:** a snapshot the device writes itself after the find has another
     hash, so the record does not apply to it.
   - **Rebuild from the own base.** A rebuild ([§17.4](#174-revoking-a-device))
@@ -3195,8 +3206,10 @@ for entries whose `entity_id` is the row's `id`, and re-runs
 [§14.2](#142-unique-values) for the row in the same transaction, so that
 its `sync_conflicts` entries go away and the other rows' flags are decided
 anew. A failure in any of it rolls the whole purge back. After a sync that
-applied segments, loaded a snapshot or rebuilt a scope (or failed after it
-may have), the device runs `PRAGMA wal_checkpoint(TRUNCATE)`; it also runs
+applied segments, also own ones it read back or missed ones below its positions
+([§8.4](#84-rollback-protection)), loaded a snapshot or rebuilt a scope (or
+failed after it may have), and after an approval that applied missed ones first,
+whether it succeeded or not, the device runs `PRAGMA wal_checkpoint(TRUNCATE)`; it also runs
 it on every start, so a checkpoint a reader blocked is retried.
 
 **Implementation status: erasing a member** (`POST /members/{id}/erasure`,

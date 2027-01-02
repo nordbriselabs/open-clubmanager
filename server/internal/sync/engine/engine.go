@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -97,6 +98,11 @@ type Engine struct {
 	opens map[string]openCheck
 	// fillWaits holds, by scope, what fillBelow found missing the last time.
 	fillWaits map[db.Scope][]snapWait
+	// fillVoids holds, by scope, the void segments fillBelow found until they are
+	// stored.
+	fillVoids map[db.Scope]unstoredVoids
+	// startFilled is what TakeFilled returns next.
+	startFilled atomic.Bool
 	// keepBytes overrides maxKeptBytes when positive.
 	keepBytes int
 	// readFailed is set when checkSegment could not read a file that is there.
