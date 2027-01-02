@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -17,8 +19,9 @@ import (
 // others also if its present position in the stream only comes from the snapshot it
 // started from since (§8.4, "Floors of earlier approvals").
 
-// startsAgainFrom rebuilds members.core of n from the snapshot at path, once the others
-// in the folder are gone.
+// startsAgainFrom rebuilds members.core of n from the snapshot at path as an app version from
+// before #998 did, which did not check it against its own segments. The others in the folder
+// are gone then.
 func (n *node) startsAgainFrom(path string) {
 	n.t.Helper()
 	defer n.eng.withKeys()()
@@ -31,9 +34,27 @@ func (n *node) startsAgainFrom(path string) {
 			mustDelete(n.t, n.tr.(*transport.Memory), f.path)
 		}
 	}
-	ok, err := n.eng.replaceBase(ctx, n.club.Chain(), nil, []db.Scope{core}, &Report{})
-	if err != nil || !ok || n.coreBase() != path {
-		n.t.Fatalf("rebuilt: %t, %v, from %s, want %s", ok, err, n.coreBase(), path)
+	chain := n.club.Chain()
+	head := chain[len(chain)-1]
+	b := n.validSnapshot(path)
+	need, err := n.eng.rebuildNeed(ctx, head, core, checkpoint.Scope{})
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	segs, err := n.eng.scopeSegments(ctx, core)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	gap, v, err := n.eng.bridge(ctx, chain, core, b.hdr.Streams, segs, need)
+	if err != nil || v != gapClosed {
+		n.t.Fatalf("%s does not reach the positions: %v, %v", path, v, err)
+	}
+	b.need, b.gap = need, gap
+	if err := n.eng.inTx(ctx, func(tx *sql.Tx) error {
+		_, err := n.eng.rebuildFromBases(ctx, tx, head, []db.Scope{core}, map[db.Scope]*base{core: b})
+		return err
+	}); err != nil || n.coreBase() != path {
+		n.t.Fatalf("rebuilt: %v, from %s, want %s", err, n.coreBase(), path)
 	}
 }
 

@@ -96,6 +96,9 @@ type Engine struct {
 	// opens holds the results of checkComplete that are not final, by complete-file
 	// hash of the snapshot.
 	opens map[string]openCheck
+	// refused are, by complete-file hash, the bases a rebuild did not take as they would have
+	// lost a change (refusesBase).
+	refused map[string]*refusedBase
 	// fillWaits holds, by scope, what fillBelow found missing the last time.
 	fillWaits map[db.Scope][]snapWait
 	// baseWaits holds, by ACL head and hash of a base remembered as complete, what has to

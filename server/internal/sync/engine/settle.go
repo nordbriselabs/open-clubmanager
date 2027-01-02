@@ -210,7 +210,21 @@ func (e *Engine) settleEpochs(ctx context.Context, chain []*acl.Version, cp *che
 // scopes where the values they took from the history can be read back. In the
 // others everything else is done, the erasure stays applied as before, and the
 // scope is reported incomplete.
-func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, rep *Report) ([]db.Scope, error) {
+//
+// Like any other rebuild it must not lose a change of another device (rebuildloss.go). If a base
+// would, the next one is tried, and without one nothing changes: those changes of this device
+// wait for a file or a better snapshot. What it has itself is not checked that way, as settling
+// takes some of that back on purpose.
+func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, rep *Report) (done []db.Scope, err error) {
+	err = e.untilKept(func() error {
+		done, err = e.settleTogetherOnce(ctx, chain, cp, scopes, rep)
+		return err
+	})
+	return done, err
+}
+
+// settleTogetherOnce is one attempt of settleTogether.
+func (e *Engine) settleTogetherOnce(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, rep *Report) ([]db.Scope, error) {
 	head := chain[len(chain)-1]
 	all := scopes
 	if slices.Contains(scopes, db.ScopeMembersCore) {
@@ -298,6 +312,10 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 		} else if !ok {
 			return errNothingSettled
 		}
+		held, err := e.readHeld(ctx, tx, all, bases, true)
+		if err != nil {
+			return err
+		}
 		if purges, err = readBackBasePurges(ctx, tx, all, bases); err != nil {
 			return err
 		}
@@ -343,7 +361,10 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 		if !changed {
 			return errNothingSettled
 		}
-		return e.rebuildScopes(ctx, tx, head, all, bases)
+		if err := e.rebuildScopes(ctx, tx, head, all, bases); err != nil {
+			return err
+		}
+		return checkHeld(ctx, tx, held)
 	})
 	var short errGapLost
 	switch {

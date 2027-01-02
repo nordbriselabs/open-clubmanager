@@ -486,11 +486,11 @@ func TestBaseInvalidRebuild(t *testing.T) {
 				if !slices.Contains(rep.Rebuilt, core) || e.has(bad) || len(rep.Incomplete) != 0 || e.coreBase() != from {
 					t.Fatalf("rebuilt %v, incomplete %v, starts %+v", rep.Rebuilt, rep.Incomplete, rep.Starts)
 				}
-				// By the checkpoint the base is completed. While nothing is known about the
+				// The base is completed. While nothing is known about the
 				// missing segment 2, what counts above it is added (ADR 0015, sections 1
 				// and 6, "Above a gap"); once it is known as invalid, the stream ends there.
 				members := []int{1, 5}
-				if name != "not pinned" && !found {
+				if !found {
 					members = []int{1, 3, 5}
 				}
 				c.want(e, 5, "4-4 no_write", members...)
@@ -542,7 +542,7 @@ func TestBaseVoidAboveOtherRebuild(t *testing.T) {
 				// As in TestBaseInvalidRebuild: segment 2 of "lvc" is not invalid, so what
 				// counts above it is added.
 				members := []int{1, 6}
-				if pinned && below == "lvc" {
+				if below == "lvc" {
 					members = []int{1, 4, 6}
 				}
 				c.want(e, 6, "3-3 no_write,5-5 no_write", members...)

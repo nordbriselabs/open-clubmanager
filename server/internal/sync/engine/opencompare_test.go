@@ -284,11 +284,11 @@ func TestReplacedSnapshotStopsNobody(t *testing.T) {
 	}
 }
 
-// A device that has data does not rebuild from an open snapshot because a replaced one was passed
-// over: it may hold what neither of them does. Nothing is reset then.
+// A device that has data rebuilds from an open snapshot after a replaced one was passed over, as
+// it holds all the device has. Without the field clocks as proof it did not (ADR 0015, section 4).
 func TestReplacedSnapshotInARebuild(t *testing.T) {
 	t.Parallel()
-	mem, a, _, stale, good := corrected(t)
+	mem, a, _, _, good := corrected(t)
 	mustDelete(t, mem, a.initialSnapshot(core))
 	c := a.pins(good)
 	c.sync()
@@ -302,11 +302,11 @@ func TestReplacedSnapshotInARebuild(t *testing.T) {
 	before := c.dump(core)
 	defer c.eng.withKeys()()
 	rep := &Report{}
-	if ok, err := c.eng.replaceBase(ctx, c.club.Chain(), cp, []db.Scope{core}, rep); err != nil || ok {
+	if ok, err := c.eng.replaceBase(ctx, c.club.Chain(), cp, []db.Scope{core}, rep); err != nil || !ok {
 		t.Fatalf("rebuilt %v, %v", ok, err)
 	}
-	if len(rep.Starts) != 1 || rep.Starts[0].Reason != StartReplayDifferent || rep.Starts[0].Contradiction.BasePath != stale {
-		t.Errorf("starts %+v", rep.Starts)
+	if len(rep.Starts) != 0 || c.coreBase() != good {
+		t.Errorf("starts %+v, from %q", rep.Starts, c.coreBase())
 	}
 	if c.dump(core) != before {
 		t.Error("the state changed")
