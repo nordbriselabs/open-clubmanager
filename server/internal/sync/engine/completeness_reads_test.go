@@ -1,7 +1,11 @@
 package engine
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -233,11 +237,111 @@ func TestCompletenessOfAStreamTooLargeForMemory(t *testing.T) {
 	if _, gone := a.completed(lacks, c); gone != nil {
 		t.Errorf("segment %+v missing", *gone)
 	}
+}
 
-	// One that goes between the two reads is missing.
-	a.exec(`DELETE FROM sync_snapshot_verdicts`)
-	a.restart()
-	a.eng.keepBytes = 1
-	a.eng.Tr = &fadingFile{Transport: a.tr, path: layout.SegmentPath(a.dev.ID, core, 2), reads: 1}
-	a.wantCheck(first, snapOpen, nil, []uint64{2})
+// laterRead is a folder in which every read of the file at path after the first returns
+// raw and err instead.
+type laterRead struct {
+	transport.Transport
+	path string
+	read bool
+	raw  []byte
+	err  error
+}
+
+func (f *laterRead) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
+	if path == f.path && f.read {
+		return f.raw, f.err
+	}
+	f.read = f.read || path == f.path
+	return f.Transport.GetLimited(ctx, path, limit)
+}
+
+// What is no longer there when a segment is read the second time is missing. Nothing is
+// stored if it cannot be read then.
+func TestCompletenessSecondRead(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		raw    []byte
+		err    error
+		stored string
+	}{
+		"gone":       {err: transport.ErrNotExist, stored: "lacking 1 1"},
+		"unreadable": {err: errors.New("not readable now")},
+		"exchanged":  {raw: []byte("another file"), stored: "lacking 1 1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := replayClub(t)
+			b := a.writeSnapshot(core, 1, func(s *replica.Snapshot) {
+				s.Rows = slices.DeleteFunc(s.Rows, func(r replica.Row) bool { return r.T == "members" && r.Cells["first_name"].V == "Moritz" })
+			})
+			a.eng.keepBytes = 1
+			a.eng.Tr = &laterRead{Transport: a.tr, path: layout.SegmentPath(a.dev.ID, core, 2), raw: tc.raw, err: tc.err}
+			a.wantCheck(b, snapLacking, []uint64{3}, []uint64{2})
+			if got := a.verdicts(); got != tc.stored {
+				t.Errorf("stored %q, want %q", got, tc.stored)
+			}
+		})
+	}
+}
+
+// The limit counts the changes as they are in memory and not the files, which may be
+// compressed to a fraction of that.
+func TestCompletenessLimitCountsUncompressed(t *testing.T) {
+	t.Parallel()
+	c := newVoidClub(t, acl.RoleBoard)
+	const text = 100_000
+	files := 0
+	for seq := 1; seq <= 2; seq++ {
+		o := memberOp("m1", fmt.Sprintf("0000019a1b2c-%04x", seq), 1)
+		o.Set["comment"] = strings.Repeat("a", text)
+		cr := craft{scope: core, seq: uint64(seq), ops: []op.Op{o}}
+		if seq > 1 {
+			cr.prev = &c.hashes[seq-2]
+		}
+		raw := c.w.craft(cr)
+		files += len(raw)
+		c.mem.Put(c.path(seq), raw)
+		c.hashes = append(c.hashes, wire.Hash(raw))
+	}
+	b := c.sealed(c.r, c.at(2))
+	// Room for both files, and for the changes of one.
+	c.a.eng.keepBytes = text + text/2
+	if files > c.a.eng.keepBytes/10 {
+		t.Fatalf("the files have %d bytes", files)
+	}
+	if n := c.a.countSegments(func() { c.a.wantCheck(b, snapLacking, []uint64{2}, nil) }); n != 3 {
+		t.Errorf("%d segments read, want the second one twice", n)
+	}
+}
+
+// The author of a snapshot can name a made-up position in the stream of a removed device
+// that is not the one leading to its cutoff. Nothing of the stream counts then, and since
+// the real segments may hold changes the snapshot lacks, it is never complete.
+func TestCompletenessMadeUpPositionOfARemovedDevice(t *testing.T) {
+	t.Parallel()
+	c := newVoidClub(t, acl.RoleBoard)
+	c.write("ccc")
+	syncAll(c.a, c.r)
+	c.removeW()
+	madeUp := ptrTo(wire.Hash([]byte("made up")))
+	b := c.sealed(c.r, map[string]segment.Frontier{c.w.dev.ID: {Seq: 2, Hash: madeUp}})
+	removeAll(t, c.mem, c.w.dev.ID, 2, 2)
+	c.a.wantCheck(b, snapOpen, nil, nil)
+	if n := c.a.countSegments(func() { c.a.wantCheck(b, snapOpen, nil, nil) }); n != 0 {
+		t.Errorf("%d segments read again", n)
+	}
+	if got := c.a.verdicts(); got != "" {
+		t.Errorf("stored %q", got)
+	}
+
+	// With a change of another stream it lacks that one, and maybe more.
+	c.r.member(50, "Of", "Another")
+	c.r.sync()
+	names := c.r.frontiers(core)
+	names[c.w.dev.ID] = segment.Frontier{Seq: 2, Hash: madeUp}
+	if got := c.a.wantCheck(c.sealed(c.a, names), snapLacking, []uint64{1}, nil); !got.gap {
+		t.Error("no gap")
+	}
 }

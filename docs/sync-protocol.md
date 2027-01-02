@@ -2692,7 +2692,10 @@ prevents duplicates whenever it can see them.
   [§13.2](#132-verification) to the state of the snapshot once more, in memory. If that
   changes nothing, the snapshot is *complete*. If it changes something, the snapshot
   *lacks* that. If it changes nothing, but a covered segment is missing or cannot be read
-  or judged yet, the result is *open*. The device remembers the first two per snapshot file
+  or judged yet, the result is *open*. So it is if the hashes lead to a file the device of
+  the stream did not validly sign, or if the position named for a removed device does not
+  lead on to its cutoff: nothing of that stream is added then, but the real one may hold
+  what the snapshot lacks. The device remembers the first two per snapshot file
   and version of the access list (`sync_snapshot_verdicts`, [§20](#20-local-state)).
   "Complete" is no proof of the content, as made-up values are not found this way.
   **Not built yet:** nothing makes this check in a sync or uses its result (#996 to #999,

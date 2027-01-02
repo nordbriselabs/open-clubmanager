@@ -434,7 +434,8 @@ func TestCompletenessForkBelowTheCutoff(t *testing.T) {
 		t.Errorf("used a branch that nothing ties to the cutoff: %v", gone)
 	}
 	back3()
-	c.a.wantCheck(forked, snapComplete, nil, nil)
+	// The real segment 2 may hold what the snapshot lacks, so it is not complete.
+	c.a.wantCheck(forked, snapOpen, nil, nil)
 
 	// Without the files up to the cutoff nobody can tell.
 	other := c.sealed(c.r, map[string]segment.Frontier{c.w.dev.ID: {Seq: 1, Hash: &c.hashes[0]}})

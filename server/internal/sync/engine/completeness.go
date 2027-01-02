@@ -331,11 +331,11 @@ type countedSegment struct {
 	checked *checked
 }
 
-// maxKeptBytes bounds the size of the segment files whose changes one check keeps in
-// memory until it knows that nothing below them is invalid. In memory they take several
-// times as much. Beyond it a segment is read a second time when it is applied, so the
-// size of a scope costs time and never the result.
-const maxKeptBytes = 8 << 20
+// maxKeptBytes bounds the changes one check keeps in memory until it knows that nothing
+// below them is invalid, by their uncompressed size: a file may be compressed to a small
+// fraction of it. Parsed they take a few times as much. Beyond it a segment is read a
+// second time when it is applied, so the size of a scope costs time and never the result.
+const maxKeptBytes = 32 << 20
 
 // snapReplay is what one check of a snapshot learns about the folder.
 type snapReplay struct {
@@ -345,7 +345,7 @@ type snapReplay struct {
 	// missing to tell, by device (leadsToCutoff).
 	off    map[string]bool
 	untied map[string]segmentRef
-	// kept is the size of the segments whose changes are in memory, and limit its bound.
+	// kept is the uncompressed size of the changes in memory, and limit its bound.
 	kept, limit int
 }
 
@@ -377,7 +377,10 @@ func (e *Engine) walk(ctx context.Context, chain []*acl.Version, s db.Scope, w *
 		if !leads {
 			w.next = segmentRef{}
 			if wait == nil {
+				// Nothing of it counts. But the position may be made up, and then the
+				// snapshot may lack what the real stream holds: it is never complete.
 				w.refused, run.off[w.frontier.device] = true, true
+				w.waits = append(w.waits, snapWait{kind: waitNone, ref: w.frontier})
 				return nil
 			}
 			run.untied[w.frontier.device] = wait.ref
@@ -425,7 +428,7 @@ func (e *Engine) walk(ctx context.Context, chain []*acl.Version, s db.Scope, w *
 		}
 		switch c.verdict {
 		case accept:
-			seg := countedSegment{ref: r, size: len(raw)}
+			seg := countedSegment{ref: r, size: c.plainSize}
 			if run.kept+seg.size <= run.limit {
 				seg.checked = c
 				run.kept += seg.size

@@ -195,6 +195,8 @@ type checked struct {
 	hdr      *segment.Header
 	hash     string
 	ops      []op.Op
+	// plainSize is the size of the ops of an accepted segment, decrypted and uncompressed.
+	plainSize int
 	// clockEpoch of the scope in the segment's ACL version (§12).
 	clockEpoch uint64
 	// cause of a void segment.
@@ -673,7 +675,7 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 	if purge != "" && !applyPurges {
 		return no(wait, "purge on %s: this version does not apply purges yet: please update the app", purge)
 	}
-	return &checked{verdict: accept, hdr: h, hash: f.Hash(), ops: ops, clockEpoch: v.ClockEpochs[s], authorized: true}, nil
+	return &checked{verdict: accept, hdr: h, hash: f.Hash(), ops: ops, plainSize: len(plain), clockEpoch: v.ClockEpochs[s], authorized: true}, nil
 }
 
 // apply applies an accepted segment in one transaction (§13.3): every op by

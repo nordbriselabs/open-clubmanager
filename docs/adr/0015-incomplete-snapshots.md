@@ -77,9 +77,9 @@ snapshot, in memory.
 
 | Verdict | When |
 |---|---|
-| **complete** | Every covered segment was read and judged, and the state did not change. The exception is a stream of a removed device that does not lead on to its cutoff: nothing of it counts, so its segments are not read (below). |
+| **complete** | Every covered segment was read and judged, and the state did not change. |
 | **lacking** | The state changed. The changed state is the *completed* state, as far as the segments could be read. |
-| **open** | The state did not change, but a covered segment is missing, half synced, cannot be read now or cannot be judged yet (its key or ACL version has not arrived). |
+| **open** | The state did not change, but a covered segment is missing, half synced, cannot be read now or cannot be judged yet (its key or ACL version has not arrived). Also if the hashes lead to a file the device of the stream did not sign, or a removed device's position does not lead to its cutoff (below). |
 
 - **Shorter way to "complete":** a replay from an older *complete* snapshot that yields
   exactly this state. That is the comparison every join makes today. So where *first* and
@@ -103,7 +103,12 @@ snapshot, in memory.
   follows the stream from the cutoff down to there. If a file in between is missing, the
   stream cannot be judged, and the verdict is "open". Otherwise the former key holder could
   bring another branch of its stream in *(made precise with #995; the replays of today do
-  not check this)*.
+  not check this)*. If the position does not lead to the cutoff, nothing of the stream is
+  added, and the snapshot is never "complete": the position may be made up to hide that it
+  lacks what the real stream holds. The verdict is "open", or "lacking" with a gap if another
+  stream changed the state. **Cost:** an honest snapshot whose author had taken over another
+  branch of that stream before the removal stays "open" for good. Newer snapshots of the scope
+  can be complete.
 - "The state changed" uses the comparison of ADR 0004, section 8, with its exception for
   times filled in locally.
 - **Remembered.** The device stores "complete" and "lacking" by the file hash of the
@@ -401,7 +406,7 @@ has no effect any more, and the same warning today hits honest devices.
   development machine, with the folder in memory: 3000 segments with 60,000 changes of 5000 members
   took 2.9 s and up to 113 MiB more heap, against 7.9 s for the comparison of today. 50 segments
   after a complete snapshot took 1.6 s and 41 MiB, a remembered verdict less than 1 ms. Since then
-  one check keeps the changes of at most 8 MiB of segment files in memory. What lies beyond is read
+  one check keeps at most 32 MiB of uncompressed changes in memory. What lies beyond is read
   a second time when it is applied, so a large scope costs time and is never "open" for that. The issues
   below have to keep the check off the path of an ordinary sync.
 - A scope too large to be written as one snapshot (#533) gets no new one, so its old one
