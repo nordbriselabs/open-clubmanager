@@ -225,7 +225,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 		if err := use.beforeSigning(ctx, c); err != nil {
 			return nil, err
 		}
-		raw, sig, err := acl.Sign(next, signer)
+		raw, sig, err := acl.SignShortened(next, signer)
 		if err != nil {
 			return nil, err
 		}

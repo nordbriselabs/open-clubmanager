@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
@@ -92,6 +93,71 @@ func TestSignLimit(t *testing.T) {
 	if raw, sig, err := Sign(a, f.root.Sign); !errors.Is(err, ErrTooLarge) || raw != nil || sig != nil {
 		t.Errorf("one byte more: %d bytes, %v", len(raw), err)
 	}
+}
+
+// A list that is too large gets shorter names, only as short as needed, and is then a valid
+// next version. Without names to shorten it is refused.
+func TestSignShortened(t *testing.T) {
+	f := newFixture(t)
+	device := f.v2.ACL.Devices[0]
+	draft := func(devices ...Device) *ACL {
+		next := f.v2.Next(AuthorRoot, hlc.Timestamp{MS: 500})
+		next.Devices = append(next.Devices, devices...)
+		return next
+	}
+	t.Run("fits", func(t *testing.T) {
+		next := draft()
+		next.Devices[0].Person = strings.Repeat("x", 2*MaxName)
+		raw, _, err := SignShortened(next, f.root.Sign)
+		if err != nil || len(next.Devices[0].Person) != 2*MaxName || len(raw) < 2*MaxName {
+			t.Errorf("list of %d bytes with a name of %d, %v", len(raw), len(next.Devices[0].Person), err)
+		}
+	})
+	t.Run("one long name", func(t *testing.T) {
+		next := draft()
+		next.Devices[0].Person = "x" + strings.Repeat("ü", MaxFile/2)
+		raw, sig, err := SignShortened(next, f.root.Sign)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := Verify(f.g, f.v2, raw, sig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Cut before the character that would not fit as a whole.
+		if got := v.Devices[0].Person; got != "x"+strings.Repeat("ü", MaxName/2-1) {
+			t.Errorf("name of %d bytes", len(got))
+		}
+		if v.Devices[1].Person != f.v2.Devices[1].Person || v.Devices[0].DeviceName != f.v2.Devices[0].DeviceName {
+			t.Error("a short name changed")
+		}
+	})
+	t.Run("many names", func(t *testing.T) {
+		// Each name is allowed, and they take a multiple of the limit in JSON.
+		device := device
+		device.Person, device.DeviceName = strings.Repeat("<", MaxName), strings.Repeat("ab", 50)
+		next := draft(slices.Repeat([]Device{device}, 5000)...)
+		raw, _, err := SignShortened(next, f.root.Sign)
+		if err != nil || len(raw) > MaxFile {
+			t.Fatalf("%d bytes, %v", len(raw), err)
+		}
+		last := next.Devices[len(next.Devices)-1]
+		if len(last.Person) != 256 || len(last.DeviceName) != 100 {
+			t.Errorf("names of %d and %d bytes", len(last.Person), len(last.DeviceName))
+		}
+	})
+	t.Run("role of a removed device", func(t *testing.T) {
+		device := device
+		device.Status, device.Role = StatusRevoked, strings.Repeat("x", MaxFile)
+		next := draft(device)
+		if _, _, err := SignShortened(next, f.root.Sign); err != nil || len(next.Devices[len(next.Devices)-1].Role) != MaxName {
+			t.Errorf("removed: %v", err)
+		}
+		device.Status = StatusActive
+		if _, _, err := SignShortened(draft(device), f.root.Sign); !errors.Is(err, ErrTooLarge) {
+			t.Errorf("active: %v", err)
+		}
+	})
 }
 
 // It makes no difference which files come from the folder and which are known already, nor

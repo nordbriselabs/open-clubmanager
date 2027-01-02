@@ -575,14 +575,26 @@ type JoinRequest struct {
 	// Err is nil if the request can be approved; otherwise it says why not.
 	Err error
 
+	// raw and commit are nil if Err is set.
 	raw    []byte
 	commit []byte
+}
+
+// proven returns the id of the invite whose secret the request proves to know, or "". It is
+// for the result of checkRequest.
+func (r *JoinRequest) proven() string {
+	if r.Err == nil || errors.Is(r.Err, ErrInviteUsed) || errors.Is(r.Err, ErrInviteExpired) {
+		return r.InviteID
+	}
+	return ""
 }
 
 // JoinRequests lists and checks the pending join requests (§17.2 step 4).
 // It also drives the admin side of the safety code exchange (ADR 0006,
 // section 4): it pins a valid request, writes its challenge and verifies the
-// reveal. Requests whose file is not yet complete are skipped.
+// reveal. Requests whose file is not yet complete are skipped, and so are those
+// beyond maxShownRequests. That hides no request that could be approved: if
+// several have the proof of one unused invite, all of them are contested.
 func (c *Club) JoinRequests(ctx context.Context) ([]JoinRequest, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -604,6 +616,21 @@ func (c *Club) joinRequests(ctx context.Context) ([]JoinRequest, error) {
 	var out []JoinRequest
 	present := map[string]bool{}
 	byInvite := map[string][]int{}
+	shown := map[string]int{} // by JoinRequest.proven
+	add := func(r JoinRequest) {
+		id := r.proven()
+		if shown[id] == maxShownRequests {
+			return
+		}
+		shown[id]++
+		if r.Err == nil {
+			if len(byInvite[id]) > 0 {
+				r.raw, r.commit = nil, nil // contested, so handshake pins none of them
+			}
+			byInvite[id] = append(byInvite[id], len(out))
+		}
+		out = append(out, r)
+	}
 	for _, f := range files {
 		e, ok := layout.Parse(f.Path)
 		if !ok || e.Kind != layout.KindRequest {
@@ -615,7 +642,7 @@ func (c *Club) joinRequests(ctx context.Context) ([]JoinRequest, error) {
 			continue
 		}
 		if errors.Is(err, transport.ErrTooLarge) {
-			out = append(out, JoinRequest{DeviceID: e.DeviceID, Err: ErrBadRequest})
+			add(JoinRequest{DeviceID: e.DeviceID, Err: ErrBadRequest})
 			continue
 		}
 		if err != nil {
@@ -631,15 +658,16 @@ func (c *Club) joinRequests(ctx context.Context) ([]JoinRequest, error) {
 		if err != nil {
 			return nil, err
 		}
-		r := c.checkRequest(ctx, head, e.DeviceID, raw, sig)
-		out = append(out, r)
-		if r.Err == nil {
-			byInvite[r.InviteID] = append(byInvite[r.InviteID], len(out)-1)
-		}
+		add(c.checkRequest(ctx, head, e.DeviceID, raw, sig))
 	}
 	for _, inviteID := range slices.Sorted(maps.Keys(byInvite)) {
 		if err := c.handshake(ctx, inviteID, out, byInvite[inviteID]); err != nil {
 			return nil, err
+		}
+	}
+	for i := range out {
+		if out[i].Err != nil { // refused by handshake
+			out[i].raw, out[i].commit = nil, nil
 		}
 	}
 	if err := c.tidyPins(ctx, present); err != nil {
@@ -684,7 +712,6 @@ func (c *Club) checkRequest(ctx context.Context, head *acl.Version, fileDeviceID
 		out.Err = ErrBadRequest
 		return out
 	}
-	out.raw, out.commit = raw, commit
 	if head.Device(req.DeviceID) != nil {
 		out.Err = ErrAlreadyListed
 		return out
@@ -710,6 +737,8 @@ func (c *Club) checkRequest(ctx context.Context, head *acl.Version, fileDeviceID
 		out.Err = ErrInviteUsed
 	case !c.Now().Before(inv.ExpiresAt):
 		out.Err = ErrInviteExpired
+	default:
+		out.raw, out.commit = raw, commit
 	}
 	return out
 }

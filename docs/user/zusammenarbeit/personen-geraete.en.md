@@ -33,6 +33,8 @@ Each invite allows only **one** attempt: if the person withdraws their request a
 | "This request comes from an older app version" | The person updates Open ClubManager on their device and joins again with a new invite |
 | "Security warning: a foreign file is in the folder" | A file for this join is in the folder that neither device wrote. Reject the request, create a new invite |
 
+If there are very many faulty requests in the folder, the app shows only some of them. Once you reject those, the next ones appear. You always see the requests you can accept.
+
 ## Roles
 
 The five roles are fixed:

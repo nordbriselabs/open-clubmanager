@@ -10,11 +10,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/keys"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -392,6 +394,116 @@ func TestHandshakeFileTooLarge(t *testing.T) {
 			t.Errorf("the foreign file was deleted: %v", err)
 		}
 	})
+}
+
+// putStranger writes a request of a new device for the invite of code, which the device
+// signed. The code need not belong to an invite. It returns the id of the device.
+func putStranger(t *testing.T, mem *transport.Memory, a *node, code string) string {
+	t.Helper()
+	k, err := identity.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &node{dev: identity.NewDevice(k)}
+	putNames(t, mem, a, n, code, [2]string{"Stranger", strings.Repeat("x", acl.MaxName)})
+	return n.dev.ID
+}
+
+// Anybody who can write to the folder can write any number of faulty requests. Only some are
+// shown, of none the content is kept, and they displace neither a valid request nor one that
+// has the right proof but comes too late. Rejecting the shown ones makes room for the others.
+func TestManyFaultyRequests(t *testing.T) {
+	mem := transport.NewMemory()
+	a, b, late := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "late", mem)
+	a.create("TSV").Wipe()
+	inv, err := a.club.CreateInvite(ctx, acl.RoleCoach, "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late.join(inv.Code)
+	a.club.Now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	unknown := FormatInviteCode([]byte("12345"), bytes.Repeat([]byte{7}, inviteSecretSize))
+	faulty := map[string]bool{}
+	for i := range 2*maxShownRequests + 3 {
+		id := putStranger(t, mem, a, unknown)
+		if i%2 == 0 {
+			mem.Put(layout.RequestPath(id), []byte("{}"))
+		}
+		faulty[id] = true
+	}
+	b.join(a.invite(acl.RoleCoach))
+
+	for len(faulty) > 0 {
+		reqs, shown, listed := a.requests(), 0, map[string]error{}
+		for _, r := range reqs {
+			listed[r.DeviceID] = r.Err
+			if r.Err != nil && (r.raw != nil || r.commit != nil) {
+				t.Errorf("content of a faulty request kept: %v", r.Err)
+			}
+			if faulty[r.DeviceID] {
+				shown++
+			}
+		}
+		if want := min(len(faulty), maxShownRequests); shown != want {
+			t.Fatalf("%d of %d faulty requests shown, want %d", shown, len(faulty), want)
+		}
+		if err, ok := listed[b.dev.ID]; !ok || err != nil {
+			t.Errorf("valid request: listed %v, %v", ok, err)
+		}
+		if !errors.Is(listed[late.dev.ID], ErrInviteExpired) {
+			t.Errorf("request with an expired invite: %v", listed[late.dev.ID])
+		}
+		for id := range listed {
+			if faulty[id] {
+				if err := a.club.RejectRequest(ctx, id); err != nil {
+					t.Fatal(err)
+				}
+				delete(faulty, id)
+			}
+		}
+	}
+	a.approveOnly(b)
+}
+
+// Somebody who knows a code can write any number of valid requests for it. They contest the
+// invite, whichever is read first, and only some are shown. Other invites are not affected.
+func TestManyRequestsOfOneInvite(t *testing.T) {
+	for _, pinned := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pinned %v", pinned), func(t *testing.T) {
+			mem := transport.NewMemory()
+			a, b, other := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "other", mem)
+			a.create("TSV").Wipe()
+			code := a.invite(acl.RoleCoach)
+			b.join(code)
+			if pinned {
+				a.exchange(b)
+			}
+			for range maxShownRequests + 5 {
+				putStranger(t, mem, a, code)
+			}
+			other.join(a.invite(acl.RoleCoach))
+			contested := 0
+			for _, r := range a.requests() {
+				switch {
+				case r.DeviceID == other.dev.ID:
+					if r.Err != nil {
+						t.Errorf("request of another invite: %v", r.Err)
+					}
+				case !errors.Is(r.Err, ErrContested) || r.raw != nil || r.commit != nil:
+					t.Errorf("request %s: %v, content of %d bytes", r.DeviceID, r.Err, len(r.raw))
+				default:
+					contested++
+				}
+			}
+			if contested != maxShownRequests {
+				t.Errorf("%d contested requests shown", contested)
+			}
+			if _, err := a.club.Approve(ctx, b.dev.ID, "000000"); !errors.Is(err, ErrContested) && !errors.Is(err, ErrNoRequest) {
+				t.Errorf("approve: %v", err)
+			}
+			a.approveOnly(other)
+		})
+	}
 }
 
 // An invite marker that is too large is none, and the admin device replaces it.
