@@ -97,6 +97,9 @@ type RestoreMarks struct {
 	// BaseInvalid are the invalid segments found below the bases of the scopes
 	// (sync_base_invalid, §15.1).
 	BaseInvalid []markBaseInvalid `json:"base_invalid,omitempty"`
+	// Verdicts say whether snapshots hold the changes they claim to hold
+	// (sync_snapshot_verdicts; ADR 0015, section 1).
+	Verdicts []markVerdict `json:"snapshot_verdicts,omitempty"`
 	// FloorsReached are the scopes that reached all their floors once
 	// (sync_scope_marks.floors_reached; ADR 0014, section 5). The mark beside it is not
 	// carried over: it belongs to the restored state.
@@ -220,6 +223,17 @@ type markBaseInvalid struct {
 	BaseHash string `json:"base_hash"`
 	DeviceID string `json:"device_id"`
 	Seq      uint64 `json:"seq"`
+}
+
+// markVerdict is a row of sync_snapshot_verdicts.
+type markVerdict struct {
+	Hash     string          `json:"hash"`
+	ACLHead  string          `json:"acl_head"`
+	Scope    string          `json:"scope"`
+	Path     string          `json:"path"`
+	Verdict  string          `json:"verdict"`
+	Gap      bool            `json:"gap,omitempty"`
+	Segments json.RawMessage `json:"segments"`
 }
 
 // markPinnedType is a row of sync_pinned_types.
@@ -446,6 +460,16 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil
 	}); err != nil {
 		return nil, "", fmt.Errorf("club: read invalid segments below the bases: %w", err)
+	}
+	if err := scanAll(ctx, q, `SELECT hash, acl_head, scope, path, verdict, gap, segments FROM sync_snapshot_verdicts ORDER BY hash, acl_head`, func(r scanner) error {
+		var v markVerdict
+		var segments string
+		err := r.Scan(&v.Hash, &v.ACLHead, &v.Scope, &v.Path, &v.Verdict, &v.Gap, &segments)
+		v.Segments = json.RawMessage(segments)
+		m.Verdicts = append(m.Verdicts, v)
+		return err
+	}); err != nil {
+		return nil, "", fmt.Errorf("club: read checks of snapshots: %w", err)
 	}
 	if err := scanAll(ctx, q, `SELECT scope FROM sync_scope_marks WHERE floors_reached = 1 ORDER BY scope`, func(r scanner) error {
 		var s string
@@ -870,6 +894,27 @@ func applyBaseInvalid(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) er
 	return nil
 }
 
+// applyVerdicts keeps what either database found out about snapshots (ADR 0015, section
+// 1). Each row names its snapshot by hash and the version of the access list it was found
+// under, and holds only while that one is accepted. Both should say the same of the same
+// snapshot and version. If not, the one that found more stands: lacking before complete,
+// and without a gap before one with a gap. Of two with a gap the segments of both count.
+func applyVerdicts(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
+	for _, v := range trusted.Verdicts {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_snapshot_verdicts (hash, acl_head, scope, path, verdict, gap, segments) VALUES (?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (hash, acl_head) DO UPDATE SET verdict = excluded.verdict, gap = excluded.gap,
+			   segments = CASE WHEN gap = 1 AND excluded.gap = 1 THEN
+			     (SELECT json_group_array(json(value)) FROM (SELECT value FROM json_each(segments) UNION SELECT value FROM json_each(excluded.segments)))
+			     ELSE excluded.segments END
+			 WHERE excluded.verdict = 'lacking' AND (verdict = 'complete' OR gap = 1)`,
+			v.Hash, v.ACLHead, v.Scope, v.Path, v.Verdict, v.Gap, string(v.Segments)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // applyScopeMarks carries over what the mark of an unverified state depends on (ADR
 // 0014, section 5). The mark itself comes with the restored state. That a scope reached
 // all its floors once counts only if both databases say so, like the floors; marks
@@ -1016,6 +1061,9 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 		return err
 	}
 	if err := applyBaseInvalid(ctx, tx, trusted); err != nil {
+		return err
+	}
+	if err := applyVerdicts(ctx, tx, trusted); err != nil {
 		return err
 	}
 	if err := applyScopeMarks(ctx, tx, trusted); err != nil {

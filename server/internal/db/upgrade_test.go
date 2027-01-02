@@ -427,6 +427,10 @@ var upgradeSeeds = map[int64][]seedRow{
 	69: {
 		{table: "sync_start_floors", set: map[string]any{"scope": "inventory", "device_id": "other", "author": "admin", "seq": 4, "hash": "sha256:floor"}},
 	},
+	70: {
+		{table: "sync_snapshot_verdicts", set: map[string]any{"hash": "sha256:snap", "acl_head": "sha256:acl", "scope": "inventory", "path": "snapshots/inventory/1/a.snap",
+			"verdict": "lacking", "gap": 1, "segments": `[{"d":"other","s":2,"h":"sha256:seg"}]`}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops
