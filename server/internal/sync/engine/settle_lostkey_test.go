@@ -197,6 +197,13 @@ func (f *failingPath) Get(ctx context.Context, path string) ([]byte, error) {
 	return f.Transport.Get(ctx, path)
 }
 
+func (f *failingPath) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
+	if path == f.path {
+		return nil, errors.New("not now")
+	}
+	return f.Transport.GetLimited(ctx, path, limit)
+}
+
 // A key file that is there but cannot be read now is not missing: nothing is
 // decided for good, and nobody is told to look for it.
 func TestSettleLostKeyUnreadable(t *testing.T) {

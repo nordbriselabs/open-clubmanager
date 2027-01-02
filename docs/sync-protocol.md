@@ -452,8 +452,11 @@ size. This is no rule of [§8.2](#82-validity): a list with a longer name stays 
 everybody's sync before too ([§21](#21-security-considerations)). After it, a change that
 needs more room is refused, also a removal. The same can happen if an admin device with an
 app version from before the limit for names approves a request with a very long one. The
-number of ACL files in the folder is not limited, so many of them can still take much
-memory.
+number of ACL files in the folder is not limited. Readers check them one at a time in
+ascending order of the version in the name and keep of an invalid one only its name and a
+short reason *(since #1007)*. So invalid files cost time, but the memory they take does not
+depend on their size. Valid versions stay in memory. Only an admin device or the root key
+can sign them.
 
 `device_name` is optional. It is the name the person gave the device
 (e.g. "Laptop"), so people can tell their devices apart when one is lost.
@@ -1933,6 +1936,11 @@ the current database is then refused, and an older copy raised to them can use a
   that were offline during the epoch change must not lose their work.
 - Epochs control confidentiality; `clock_epochs` in the ACL control conflict
   ordering. They are independent.
+- **Size.** A key file or key copy has at most 4 KiB *(since #1007)*. Readers stop
+  reading there, and a larger file counts as one with a wrong key. An age file with
+  a 32-byte key for one recipient has 232 bytes, and the rest is room. A device MUST
+  NOT write a larger one: if it holds a key from a larger file that an older app read,
+  it wraps the key again before it writes the copy for itself.
 
 The `admin` scope has a key for future use (club settings). ACL files
 themselves are not encrypted, because every device must be able to verify
@@ -3584,6 +3592,23 @@ there ([ADR 0006](adr/0006-safety-code-commitment.md), section 4). The
 absence of the request file alone is never read as a rejection: an approval
 also deletes it, and the ACL file may arrive later.
 
+**Size.** Readers stop reading the files of a join at these limits *(since #1007)*:
+
+| File | At most | Larger than that, it counts as |
+| --- | --- | --- |
+| request | 16 KiB | malformed: not approved, can be rejected |
+| challenge, reveal | 4 KiB | a foreign file |
+| invite marker | 4 KiB | missing; the admin device replaces it |
+| rejection | 4 KiB | missing |
+| `.sig` of a request or rejection | 4 KiB | a signature that does not verify |
+
+All fields have a fixed size except for the names in a request. These have at most 1,024
+bytes each ([§8.1](#81-format)) and take up to 12 KiB in JSON, and everything else in a
+request less than 1 KiB. Each of the other files takes less than 400 bytes. So every file an
+app ever wrote fits, unless it is a request with longer names, which is malformed anyway. A
+rejection leaves `invite_id` empty if the request names one of more than 64 bytes, and there
+is none for a request that is too large. Such a device waits until the person cancels.
+
 **Cancelling.** While waiting, the new device may withdraw its request: it
 deletes its request, challenge and reveal (and any rejection notice) and its
 local club state.
@@ -4215,7 +4240,8 @@ type Transport interface {
     // GetLimited reads at most limit bytes and fails with ErrTooLarge for a
     // larger file; it stops after limit+1 bytes, also when the file grew after
     // List. Used for files with a size limit: checkpoints (ADR 0005), ACL
-    // versions (§8.1), segments and snapshots (§11.2).
+    // versions (§8.1), key files (§9), segments and snapshots (§11.2), and the
+    // files of a join (§17.2).
     GetLimited(ctx context.Context, path string, limit int64) ([]byte, error)
     // Create writes a new file. It MUST fail with ErrExists if the path exists,
     // and with ErrBlocked if something else stands in place of a directory.

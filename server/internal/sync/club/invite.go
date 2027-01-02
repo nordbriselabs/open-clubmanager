@@ -610,16 +610,23 @@ func (c *Club) joinRequests(ctx context.Context) ([]JoinRequest, error) {
 			continue
 		}
 		present[e.DeviceID] = true
-		raw, err := c.tr.Get(ctx, f.Path)
+		raw, err := c.tr.GetLimited(ctx, f.Path, maxRequestFile)
 		if errors.Is(err, transport.ErrNotExist) {
+			continue
+		}
+		if errors.Is(err, transport.ErrTooLarge) {
+			out = append(out, JoinRequest{DeviceID: e.DeviceID, Err: ErrBadRequest})
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		sig, err := c.tr.Get(ctx, layout.SigPath(f.Path))
+		sig, err := c.tr.GetLimited(ctx, layout.SigPath(f.Path), acl.MaxSigFile)
 		if errors.Is(err, transport.ErrNotExist) {
 			continue
+		}
+		if errors.Is(err, transport.ErrTooLarge) {
+			sig, err = nil, nil // no signature verifies
 		}
 		if err != nil {
 			return nil, err

@@ -65,8 +65,12 @@ func (c *Club) fetchKey(ctx context.Context, s db.Scope, e uint64, recipient, ch
 	}
 	var bad error
 	for _, p := range []string{layout.KeyPath(s, e, recipient), second} {
-		w, err := c.tr.Get(ctx, p)
+		w, err := c.tr.GetLimited(ctx, p, keys.MaxFile)
 		if errors.Is(err, transport.ErrNotExist) {
+			continue
+		}
+		if errors.Is(err, transport.ErrTooLarge) {
+			bad = errWrongKey
 			continue
 		}
 		if err != nil {
@@ -169,7 +173,10 @@ func (c *Club) shareKey(ctx context.Context, head *acl.Version, s db.Scope, e ui
 		if errors.Is(err, transport.ErrExists) {
 			// Written by another device just now, or no file at all, e.g. a
 			// directory with that name.
-			_, err = c.tr.Get(ctx, p)
+			_, err = c.tr.GetLimited(ctx, p, keys.MaxFile)
+			if errors.Is(err, transport.ErrTooLarge) {
+				err = nil // there, like any other file without the key
+			}
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("club: key copy %s: %w", p, err))
@@ -227,6 +234,13 @@ func (c *Club) parkKey(ctx context.Context, s db.Scope, e uint64, wrapped []byte
 		return nil
 	}
 	defer clear(k)
+	if len(wrapped) > keys.MaxFile {
+		// An earlier app version read it from the folder without the limit.
+		// fetchKey would not read a copy of it.
+		if wrapped, err = keys.Wrap(k, c.dev.AgeRecipient()); err != nil {
+			return err
+		}
+	}
 	p, err := copyPath(s, e, c.dev.ID, keys.Check(s, e, k))
 	if err != nil {
 		return err
@@ -235,8 +249,8 @@ func (c *Club) parkKey(ctx context.Context, s db.Scope, e uint64, wrapped []byte
 	if !errors.Is(err, transport.ErrExists) {
 		return err
 	}
-	have, err := c.tr.Get(ctx, p)
-	if err != nil {
+	have, err := c.tr.GetLimited(ctx, p, keys.MaxFile)
+	if err != nil && !errors.Is(err, transport.ErrTooLarge) {
 		return err
 	}
 	if c.verifyWrapped(have, s, e, keys.Check(s, e, k)) != nil {

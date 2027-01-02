@@ -2,10 +2,13 @@ package acl
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
@@ -104,7 +107,7 @@ func (f *Fork) Tip(hash string) *Tip {
 type node struct {
 	v        *Version
 	parent   *node
-	children []*node // by hash
+	children []*node // by the part of the hash in the file name
 	// root is the highest root-signed version below this node (not the node
 	// itself), or nil.
 	root *node
@@ -147,87 +150,137 @@ func (n *node) line() []*node {
 	return out
 }
 
-// buildTree verifies the candidates, each against the version its prev
-// names, and returns the virtual parent of version 1 and all valid versions
-// by hash. Every file is verified once per distinct signature, whatever
-// copies the folder holds. A copy with a broken signature does not hide an
-// intact one of the same version.
-func buildTree(g *Genesis, cands []Candidate) (*node, map[[32]byte]*node, []Rejection) {
+// Folder are ACL files that are read one at a time, when it is their turn to be checked.
+type Folder struct {
+	// Paths are the names of the files, each once.
+	Paths []string
+	// Read returns the file with one of these names, or nil if it cannot be a candidate
+	// now. An error ends ResolveFolder.
+	Read func(path string) (*Candidate, error)
+}
+
+// buildTree verifies the files of the folder and the candidates, each against the version
+// its prev names, and returns the virtual parent of version 1 and all valid versions by
+// hash. Every file is verified once per distinct signature, whatever copies there are. A
+// copy with a broken signature does not hide an intact one of the same version.
+//
+// The names say the version, so the files are checked in ascending order: the version a
+// file follows was checked before it. So nothing of an invalid file has to be kept but its
+// name and the reason.
+func buildTree(g *Genesis, folder Folder, cands []Candidate) (*node, map[[32]byte]*node, []Rejection, error) {
+	type file struct {
+		path   string
+		name   layout.Entry
+		loaded *Candidate // nil for a file of the folder
+	}
+	var rejected []Rejection
+	var files []file
+	add := func(path string, loaded *Candidate) {
+		if e, ok := layout.Parse(path); ok && e.Kind == layout.KindACL {
+			files = append(files, file{path, e, loaded})
+		} else {
+			rejected = append(rejected, Rejection{Path: path, Err: fmt.Errorf("%w: file name", ErrMalformed)})
+		}
+	}
+	for _, p := range folder.Paths {
+		add(p, nil)
+	}
+	for i := range cands {
+		add(cands[i].Path, &cands[i])
+	}
+	slices.SortStableFunc(files, func(a, b file) int {
+		return cmp.Or(cmp.Compare(a.name.Version, b.name.Version), cmp.Compare(a.name.HashPrefix, b.name.HashPrefix))
+	})
+
 	type key struct {
 		version  uint64
 		sum, sig [32]byte
 	}
-	type file struct {
-		Candidate
-		sum [32]byte
-	}
-	var rejected []Rejection
-	byVersion := map[uint64][]file{}
 	seen := map[key]bool{}
-	for _, c := range cands {
-		e, ok := layout.Parse(c.Path)
-		if !ok || e.Kind != layout.KindACL {
-			rejected = append(rejected, Rejection{Path: c.Path, Err: fmt.Errorf("%w: file name", ErrMalformed)})
-			continue
+	genesis := &node{}
+	valid := map[[32]byte]*node{}
+	for _, f := range files {
+		c, n := f.loaded, f.name.Version
+		if c == nil {
+			var err error
+			if c, err = folder.Read(f.path); err != nil {
+				return nil, nil, nil, err
+			}
+			if c == nil {
+				continue
+			}
 		}
 		if c.TooLarge {
-			rejected = append(rejected, Rejection{Path: c.Path, Err: ErrTooLarge})
+			rejected = append(rejected, Rejection{Path: f.path, Err: ErrTooLarge})
 			continue
 		}
 		sum := sha256.Sum256(c.Raw)
-		if layout.ACLHashPrefix(sum) != e.HashPrefix {
-			rejected = append(rejected, Rejection{Path: c.Path, Err: fmt.Errorf("%w: hash in file name does not match content", ErrMalformed)})
+		if layout.ACLHashPrefix(sum) != f.name.HashPrefix {
+			rejected = append(rejected, Rejection{Path: f.path, Err: fmt.Errorf("%w: hash in file name does not match content", ErrMalformed)})
 			continue
 		}
-		k := key{e.Version, sum, sha256.Sum256(c.Sig)}
+		k := key{n, sum, sha256.Sum256(c.Sig)}
 		if seen[k] {
 			continue
 		}
 		seen[k] = true
-		byVersion[e.Version] = append(byVersion[e.Version], file{c, sum})
-	}
-	versions := make([]uint64, 0, len(byVersion))
-	for n := range byVersion {
-		versions = append(versions, n)
-	}
-	slices.Sort(versions)
-
-	genesis := &node{}
-	valid := map[[32]byte]*node{}
-	for _, n := range versions {
-		slices.SortStableFunc(byVersion[n], func(a, b file) int { return bytes.Compare(a.sum[:], b.sum[:]) })
-		for _, f := range byVersion[n] {
-			if have := valid[f.sum]; have != nil && have.v.ACL.Version == n {
-				continue
-			}
-			parent, err := parentOf(genesis, valid, f.Raw, n)
-			var v *Version
-			if err == nil {
-				v, err = Verify(g, parent.v, f.Raw, f.Sig)
-			}
-			if err == nil && v.ACL.Version != n {
-				err = fmt.Errorf("%w: version in file name does not match content", ErrMalformed)
-			}
-			if err != nil {
-				rejected = append(rejected, Rejection{Path: f.Path, Err: err})
-				continue
-			}
-			child := &node{v: v, parent: parent}
-			valid[f.sum] = child
-			parent.children = append(parent.children, child)
-			if v.Author == AuthorRoot {
-				// Versions are added in ascending order, so this one is the
-				// highest so far below each of its ancestors.
-				for a := parent; a != nil; a = a.parent {
-					if a.rootVersion() < n {
-						a.root = child
-					}
+		if have := valid[sum]; have != nil && have.v.ACL.Version == n {
+			continue
+		}
+		parent, err := parentOf(genesis, valid, c.Raw, n)
+		var v *Version
+		if err == nil {
+			v, err = Verify(g, parent.v, c.Raw, c.Sig)
+		}
+		if err == nil && v.ACL.Version != n {
+			err = fmt.Errorf("%w: version in file name does not match content", ErrMalformed)
+		}
+		if err != nil {
+			rejected = append(rejected, Rejection{Path: f.path, Err: shortened(err)})
+			continue
+		}
+		child := &node{v: v, parent: parent}
+		valid[sum] = child
+		parent.children = append(parent.children, child)
+		if v.Author == AuthorRoot {
+			// Versions are added in ascending order, so this one is the
+			// highest so far below each of its ancestors.
+			for a := parent; a != nil; a = a.parent {
+				if a.rootVersion() < n {
+					a.root = child
 				}
 			}
 		}
 	}
-	return genesis, valid, rejected
+	return genesis, valid, rejected, nil
 }
+
+// maxReason is the length in bytes from which the text of a Rejection is cut.
+const maxReason = 300
+
+// shortened returns err with about maxReason bytes of text at most. An error can quote a
+// name from the file that is as long as the file. errors.Is still finds the rule of §8.2
+// it wraps.
+func shortened(err error) error {
+	text := err.Error()
+	if len(text) <= maxReason {
+		return err
+	}
+	rule := errors.Unwrap(err)
+	for rule != nil && len(rule.Error()) > maxReason {
+		rule = errors.Unwrap(rule)
+	}
+	// A copy: a part of the string would keep all of it in memory.
+	return &shortError{strings.ToValidUTF8(strings.Clone(text[:maxReason]), "") + "…", rule}
+}
+
+type shortError struct {
+	text string
+	rule error
+}
+
+func (e *shortError) Error() string { return e.text }
+func (e *shortError) Unwrap() error { return e.rule }
 
 // parentOf returns the valid version n-1 that raw names in prev. Verify
 // checks the content strictly; this only finds what to check it against.
@@ -270,7 +323,16 @@ func parentOf(genesis *node, valid map[[32]byte]*node, raw []byte, n uint64) (*n
 //
 // The result does not depend on the order of cands.
 func Resolve(g *Genesis, cands []Candidate, accepted *[32]byte) (*Resolution, error) {
-	genesis, valid, rejected := buildTree(g, cands)
+	return ResolveFolder(g, Folder{}, cands, accepted)
+}
+
+// ResolveFolder is Resolve for the files of a folder together with cands. However many
+// files there are, it has at most one of them in memory besides the valid versions.
+func ResolveFolder(g *Genesis, folder Folder, cands []Candidate, accepted *[32]byte) (*Resolution, error) {
+	genesis, valid, rejected, err := buildTree(g, folder, cands)
+	if err != nil {
+		return nil, err
+	}
 	var line []*node // the accepted chain
 	if accepted != nil {
 		head := valid[*accepted]

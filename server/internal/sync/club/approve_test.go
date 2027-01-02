@@ -36,8 +36,8 @@ type swapAfterRead struct {
 	with []byte
 }
 
-func (s *swapAfterRead) Get(ctx context.Context, path string) ([]byte, error) {
-	raw, err := s.Memory.Get(ctx, path)
+func (s *swapAfterRead) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
+	raw, err := s.Memory.GetLimited(ctx, path, limit)
 	if path == s.path && s.with != nil {
 		s.Memory.Put(path, s.with)
 		s.with = nil

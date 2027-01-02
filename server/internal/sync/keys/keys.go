@@ -23,6 +23,11 @@ import (
 // Size is the length of a scope key.
 const Size = chacha20poly1305.KeySize
 
+// MaxFile is the size of the largest key file (§9). Wrap writes an age file for one
+// recipient, which always has 232 bytes. The rest is room, for example for further stanzas
+// in the header. A larger file counts as one without the key.
+const MaxFile = 4 << 10
+
 // ErrCheckMismatch is returned when an unwrapped key does not match the
 // commitment in the ACL.
 var ErrCheckMismatch = errors.New("keys: scope key does not match the ACL key check")

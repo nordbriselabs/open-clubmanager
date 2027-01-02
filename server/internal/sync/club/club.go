@@ -497,11 +497,7 @@ func (c *Club) resolve(ctx context.Context, own *acl.Version) (*folderState, err
 	if err != nil {
 		return nil, err
 	}
-	cands, alone, err := c.remoteCandidates(ctx)
-	if err != nil {
-		return nil, err
-	}
-	cached, err := c.cachedCandidates(ctx, `SELECT version, body, sig FROM sync_acl UNION ALL `+branchCandidates)
+	local, err := c.cachedCandidates(ctx, `SELECT version, body, sig FROM sync_acl UNION ALL `+branchCandidates)
 	if err != nil {
 		return nil, err
 	}
@@ -512,9 +508,8 @@ func (c *Club) resolve(ctx context.Context, own *acl.Version) (*folderState, err
 		Scan(&acceptedHash, &required, &pinnedAt, &pinnedBody); err != nil {
 		return nil, err
 	}
-	all := append(slices.Clone(cands), cached...)
 	if own != nil {
-		all = append(all, acl.Candidate{Path: own.Path(), Raw: own.Raw, Sig: own.Sig})
+		local = append(local, acl.Candidate{Path: own.Path(), Raw: own.Raw, Sig: own.Sig})
 	}
 	// Rollback protection (§8.4): the accepted version stays in the chain
 	// unless the root key decided for another branch.
@@ -528,7 +523,7 @@ func (c *Club) resolve(ctx context.Context, own *acl.Version) (*folderState, err
 			accepted = &own.Sum
 		}
 	}
-	resolved, err := acl.Resolve(c.genesis, all, accepted)
+	s, err := c.readACL(ctx, local, accepted)
 	if err != nil {
 		return nil, err
 	}
@@ -540,11 +535,12 @@ func (c *Club) resolve(ctx context.Context, own *acl.Version) (*folderState, err
 		if err != nil {
 			return nil, err
 		}
-		if err := checkPinnedChain(c.chain, resolved.Chain, version, sum); err != nil {
+		if err := checkPinnedChain(c.chain, s.Chain, version, sum); err != nil {
 			return nil, err
 		}
 	}
-	return &folderState{Resolution: resolved, cands: cands, alone: alone, read: found && len(cands) > 0, required: required, pinned: pinned}, nil
+	s.read, s.required, s.pinned = s.read && found, required, pinned
+	return s, nil
 }
 
 // refreshOwn is refresh right after this device published own, or with nil.
@@ -567,7 +563,7 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) 
 	if err := use.check(resolved); err != nil {
 		return nil, err
 	}
-	chain, cands, required, pinned := resolved.Chain, resolved.cands, resolved.required, resolved.pinned
+	chain, required, pinned := resolved.Chain, resolved.required, resolved.pinned
 	// A device that joined with an invite stays "joining" until it pinned
 	// its checkpoint (ADR 0005, section 5), also once an ACL version lists
 	// it active. The duty is stored when joining and does not depend on the
@@ -577,12 +573,6 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) 
 	// that created the club, recovered with the root key or joined before
 	// the checkpoint has no duty.
 	awaitsCheckpoint := required && !pinned
-	seen := map[[32]byte]uint64{}
-	for _, cand := range cands {
-		if e, ok := layout.Parse(cand.Path); ok && e.Kind == layout.KindACL && !cand.TooLarge {
-			seen[sha256.Sum256(cand.Raw)] = e.Version
-		}
-	}
 
 	res := &RefreshResult{Rejected: resolved.Rejected, Fork: resolved.Fork}
 	var lost []*acl.Version
@@ -691,7 +681,7 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) 
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	c.chain, c.status, c.aclSeen, c.awaitsCheckpoint = chain, status, seen, awaitsCheckpoint
+	c.chain, c.status, c.aclSeen, c.awaitsCheckpoint = chain, status, resolved.seen, awaitsCheckpoint
 	c.fork, c.beside = resolved.Fork, competing(resolved.Rejected, resolved.Fork, chain)
 
 	if admitted && upkeep {
@@ -751,62 +741,79 @@ type unpaired struct {
 	sigOnly  []string // of which there is only the signature
 }
 
-// remoteCandidates lists acl/ and pairs every ACL file with its signature.
-func (c *Club) remoteCandidates(ctx context.Context) ([]acl.Candidate, unpaired, error) {
-	var alone unpaired
+// readACL lists acl/, pairs every ACL file with its signature and resolves the files
+// together with local. Each file is read when it is checked, and an invalid one is dropped
+// at once: anybody who may write to the folder can put any number of them there.
+func (c *Club) readACL(ctx context.Context, local []acl.Candidate, accepted *[32]byte) (*folderState, error) {
 	files, err := c.tr.List(ctx, layout.ACLDir)
 	if err != nil {
-		return nil, alone, unreadable(err)
+		return nil, unreadable(err)
 	}
+	s := &folderState{seen: map[[32]byte]uint64{}}
 	// Unknown names are ignored (§6).
-	lists, sigs := map[string]bool{}, map[string]bool{}
+	lists, sigs := map[string]uint64{}, map[string]bool{}
 	for _, f := range files {
 		if e, ok := layout.Parse(f.Path); ok && e.Kind == layout.KindACL {
-			lists[f.Path] = true
+			lists[f.Path] = e.Version
 		} else if ok && e.Kind == layout.KindACLSig {
 			sigs[f.Path] = true
-			// Until the list is seen as well.
-			alone.sigOnly = append(alone.sigOnly, strings.TrimSuffix(f.Path, layout.SigSuffix))
 		}
 	}
-	alone.sigOnly = slices.DeleteFunc(alone.sigOnly, func(p string) bool { return lists[p] })
-	var out []acl.Candidate
-	for _, f := range files {
-		if !lists[f.Path] {
-			continue
+	for p := range sigs {
+		if list := strings.TrimSuffix(p, layout.SigSuffix); lists[list] == 0 {
+			s.alone.sigOnly = append(s.alone.sigOnly, list)
 		}
-		if !sigs[layout.SigPath(f.Path)] {
-			alone.unsigned = append(alone.unsigned, f.Path)
-			continue
-		}
-		raw, err := c.tr.GetLimited(ctx, f.Path, acl.MaxFile)
-		if errors.Is(err, transport.ErrNotExist) {
-			alone.sigOnly = append(alone.sigOnly, f.Path)
-			continue
-		}
-		if errors.Is(err, transport.ErrTooLarge) {
-			// Anybody who may write to the folder can put it there: it must not
-			// end the sync.
-			out = append(out, acl.Candidate{Path: f.Path, TooLarge: true})
-			continue
-		}
-		if err != nil {
-			return nil, alone, unreadable(err)
-		}
-		sig, err := c.tr.GetLimited(ctx, layout.SigPath(f.Path), acl.MaxSigFile)
-		if errors.Is(err, transport.ErrNotExist) {
-			alone.unsigned = append(alone.unsigned, f.Path)
-			continue
-		}
-		if errors.Is(err, transport.ErrTooLarge) {
-			sig, err = nil, nil // no signature verifies
-		}
-		if err != nil {
-			return nil, alone, unreadable(err)
-		}
-		out = append(out, acl.Candidate{Path: f.Path, Raw: raw, Sig: sig})
 	}
-	return out, alone, nil
+	var folder acl.Folder
+	for p := range lists {
+		if sigs[layout.SigPath(p)] {
+			folder.Paths = append(folder.Paths, p)
+		} else {
+			s.alone.unsigned = append(s.alone.unsigned, p)
+		}
+	}
+	folder.Read = func(path string) (*acl.Candidate, error) {
+		cand, err := c.readACLFile(ctx, path, &s.alone)
+		if cand != nil {
+			s.read = true
+			if !cand.TooLarge {
+				s.seen[sha256.Sum256(cand.Raw)] = lists[path]
+			}
+		}
+		return cand, err
+	}
+	s.Resolution, err = acl.ResolveFolder(c.genesis, folder, local, accepted)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// readACLFile reads an ACL file with its signature. If one of the two is gone, it returns
+// nil and notes the name in alone.
+func (c *Club) readACLFile(ctx context.Context, path string, alone *unpaired) (*acl.Candidate, error) {
+	raw, err := c.tr.GetLimited(ctx, path, acl.MaxFile)
+	switch {
+	case errors.Is(err, transport.ErrNotExist):
+		alone.sigOnly = append(alone.sigOnly, path)
+		return nil, nil
+	case errors.Is(err, transport.ErrTooLarge):
+		// It must not end the sync.
+		return &acl.Candidate{Path: path, TooLarge: true}, nil
+	case err != nil:
+		return nil, unreadable(err)
+	}
+	sig, err := c.tr.GetLimited(ctx, layout.SigPath(path), acl.MaxSigFile)
+	switch {
+	case errors.Is(err, transport.ErrNotExist):
+		alone.unsigned = append(alone.unsigned, path)
+		return nil, nil
+	case errors.Is(err, transport.ErrTooLarge):
+		sig = nil // no signature verifies
+	case err != nil:
+		return nil, unreadable(err)
+	}
+	return &acl.Candidate{Path: path, Raw: raw, Sig: sig}, nil
 }
 
 // syncKeys makes sure this device holds, for every scope it may read, the
