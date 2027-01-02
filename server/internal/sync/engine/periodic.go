@@ -169,6 +169,10 @@ func (e *Engine) snapshotKey(ctx context.Context, chain []*acl.Version, s db.Sco
 	if (queued > 0 && !wrote) || base == 0 || blocked > 0 {
 		return nil, nil
 	}
+	// Nor one nobody looked at for changes it lacks below its positions (fillBelow).
+	if st, err := e.filledState(ctx, chain, s); err != nil || !st.done {
+		return nil, err
+	}
 	// A stream that waits or is quarantined stops the snapshot, unless only a
 	// segment of a lost branch of the ACL holds it (lostblock.go).
 	if stop, err := e.streamsStop(ctx, chain, s); err != nil || stop {

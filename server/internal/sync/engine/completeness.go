@@ -23,7 +23,8 @@ import (
 // changes nothing.
 //
 // "Complete" is no proof of the content: a snapshot may still hold made-up values. What
-// was found is kept in completerecord.go. Nothing uses it yet (#996 to #999, #686).
+// was found is kept in completerecord.go. Nothing checks a snapshot yet (#996 to #999,
+// #686). Only the state of the device itself is checked in this way (fillbelow.go).
 
 // snapVerdict says what the check of a snapshot against its own segments found.
 type snapVerdict int
@@ -321,6 +322,27 @@ type streamWalk struct {
 	// refused: an invalid segment was met. The stream ends before it (§13.2), so
 	// nothing above it counts.
 	refused bool
+	// stop is the last segment that need not be read, and applied and voids are those
+	// above it that are only passed on the way down, as this device applied them or
+	// recorded them as void (unappliedStreams).
+	stop    uint64
+	applied map[uint64]bool
+	voids   []voidRun
+	// invalid are segments remembered as invalid (rememberedInvalid). Nothing above one
+	// counts while it cannot be read or judged.
+	invalid []uint64
+}
+
+// pass moves w over the next segments if they need not be read, as their record tells
+// what comes before them.
+func (w *streamWalk) pass() bool {
+	for _, r := range w.voids {
+		if r.last == w.next.seq && r.hash == w.next.hash {
+			w.next.seq, w.next.hash = r.first-1, r.prev
+			return true
+		}
+	}
+	return false
 }
 
 // countedSegment is a segment that counts. checked is nil if its changes are not kept in
@@ -328,6 +350,7 @@ type streamWalk struct {
 type countedSegment struct {
 	ref     segmentRef
 	size    int
+	clock   string // its first HLC
 	checked *checked
 }
 
@@ -345,6 +368,10 @@ type snapReplay struct {
 	// missing to tell, by device (leadsToCutoff).
 	off    map[string]bool
 	untied map[string]segmentRef
+	// clocks are the first HLCs of the segments that changed something.
+	clocks map[segmentRef]string
+	// voids are the void segments read, by device.
+	voids map[string][]voidSegment
 	// kept is the uncompressed size of the changes in memory, and limit its bound.
 	kept, limit int
 }
@@ -389,6 +416,9 @@ func (e *Engine) walk(ctx context.Context, chain []*acl.Version, s db.Scope, w *
 		}
 	}
 	for w.next.seq > stop {
+		if w.pass() {
+			continue
+		}
 		r := w.next
 		raw, unread, err := e.coveredSegment(ctx, r)
 		if err != nil {
@@ -396,11 +426,19 @@ func (e *Engine) walk(ctx context.Context, chain []*acl.Version, s db.Scope, w *
 		}
 		if raw == nil {
 			// No hash leads further down.
+			if slices.ContainsFunc(w.invalid, func(seq uint64) bool { return seq <= r.seq }) {
+				run.refuse(w)
+			}
 			w.waits = append(w.waits, snapWait{kind: waitFile, ref: r, unread: unread})
 			w.next = segmentRef{}
 			return nil
 		}
 		run.read[r] = true
+		if w.applied[r.seq] {
+			prev, _ := prevOf(raw)
+			w.next = segmentRef{r.device, s, r.seq - 1, prev}
+			continue
+		}
 		// Only the author of the snapshot vouches for this file, and not the device of the
 		// stream. So it does not show where that stream ends, and the snapshot stays open.
 		// Otherwise its author could have it stored as complete whatever it leaves out.
@@ -428,14 +466,18 @@ func (e *Engine) walk(ctx context.Context, chain []*acl.Version, s db.Scope, w *
 		}
 		switch c.verdict {
 		case accept:
-			seg := countedSegment{ref: r, size: c.plainSize}
+			seg := countedSegment{ref: r, size: c.plainSize, clock: h.HLCMin}
 			if run.kept+seg.size <= run.limit {
 				seg.checked = c
 				run.kept += seg.size
 			}
 			w.counts = append(w.counts, seg)
 		case void:
+			run.voids[r.device] = append(run.voids[r.device], c.voidSegment())
 		case wait:
+			if slices.Contains(w.invalid, r.seq) {
+				run.refuse(w)
+			}
 			w.waits = append(w.waits, e.waitFor(head, h, r))
 		default:
 			if !c.signed {
@@ -515,17 +557,23 @@ func (e *Engine) stillCounts(ctx context.Context, chain []*acl.Version, s db.Sco
 	return true, wait, nil
 }
 
+func (e *Engine) newReplay() *snapReplay {
+	run := &snapReplay{read: map[segmentRef]bool{}, off: map[string]bool{}, untied: map[string]segmentRef{}, clocks: map[segmentRef]string{},
+		voids: map[string][]voidSegment{}, limit: maxKeptBytes}
+	if e.keepBytes > 0 {
+		run.limit = e.keepBytes
+	}
+	return run
+}
+
 // replayOwnSegments makes the check of checkComplete.
-func (e *Engine) replayOwnSegments(ctx context.Context, chain []*acl.Version, s db.Scope, b *base) (found *completeness, run *snapReplay, err error) {
+func (e *Engine) replayOwnSegments(ctx context.Context, chain []*acl.Version, s db.Scope, b *base) (*completeness, *snapReplay, error) {
 	walks := map[string]*streamWalk{}
 	for d := range b.hdr.Streams {
 		r := frontierRef(s, d, b.hdr)
 		walks[d] = &streamWalk{frontier: r, next: r}
 	}
-	run = &snapReplay{read: map[segmentRef]bool{}, off: map[string]bool{}, untied: map[string]segmentRef{}, limit: maxKeptBytes}
-	if e.keepBytes > 0 {
-		run.limit = e.keepBytes
-	}
+	run := e.newReplay()
 	s0, err := e.completeBelow(ctx, chain, s, b)
 	if err != nil {
 		return nil, nil, err
@@ -539,27 +587,33 @@ func (e *Engine) replayOwnSegments(ctx context.Context, chain []*acl.Version, s 
 			return &completeness{verdict: snapComplete}, run, nil
 		}
 	}
-	t, err := replica.NewCompletion(ctx, s, b.state)
+	found, err := e.replayWalks(ctx, chain, s, b.state, walks, run)
+	return found, run, err
+}
+
+// replayWalks follows the streams walks down and applies what counts to state, in memory.
+func (e *Engine) replayWalks(ctx context.Context, chain []*acl.Version, s db.Scope, state *replica.Snapshot, walks map[string]*streamWalk, run *snapReplay) (found *completeness, err error) {
+	t, err := replica.NewCompletion(ctx, s, state)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer func() {
 		if cerr := t.Close(); cerr != nil && err == nil {
-			found, run, err = nil, nil, cerr
+			found, err = nil, cerr
 		}
 	}()
 	found = &completeness{}
 	for _, d := range slices.Sorted(maps.Keys(walks)) {
 		w := walks[d]
-		if err := e.walk(ctx, chain, s, w, 0, run); err != nil {
-			return nil, nil, err
+		if err := e.walk(ctx, chain, s, w, w.stop, run); err != nil {
+			return nil, err
 		}
 		// Newest first, so that few segments are needed again: an older value that a newer
 		// one replaces writes nothing.
 		for _, c := range w.counts {
 			changed, missing, err := e.addCounted(ctx, chain, s, t, c)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			if missing != nil {
 				delete(run.read, c.ref)
@@ -567,6 +621,7 @@ func (e *Engine) replayOwnSegments(ctx context.Context, chain []*acl.Version, s 
 			}
 			if changed {
 				found.changed = append(found.changed, c.ref)
+				run.clocks[c.ref] = c.clock
 			}
 		}
 		found.waits = append(found.waits, w.waits...)
@@ -574,7 +629,7 @@ func (e *Engine) replayOwnSegments(ctx context.Context, chain []*acl.Version, s 
 	}
 	_, lacking, err := t.State()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	switch {
 	case lacking:
@@ -584,7 +639,7 @@ func (e *Engine) replayOwnSegments(ctx context.Context, chain []*acl.Version, s 
 	default:
 		found.changed = nil
 	}
-	return found, run, nil
+	return found, nil
 }
 
 // addCounted applies the changes of c to t and reports whether they changed something. If

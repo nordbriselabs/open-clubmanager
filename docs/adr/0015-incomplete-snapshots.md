@@ -1,7 +1,8 @@
 # ADR 0015: Snapshots that lack changes they claim to hold
 
-- **Status:** Accepted; the check of section 1 is built (#995) and used by nothing yet
-  (#686, #996 to #999)
+- **Status:** Accepted; the check of section 1 is built (#995), and each device completes its
+  own state (section 6, first part of #996). Nothing uses the record of snapshots yet
+  (#686, rest of #996, #997 to #999)
 - **Date:** 2027-01-01
 - **Issue:** #685
 - **Refines:** §8.4, §15.1, §15.2 and §17.4 of the
@@ -297,6 +298,35 @@ itself, or if its base is remembered as complete, and no own segment is missing 
 
 Own streams are left to the existing read-back.
 
+*(Made precise with the first part of #996:)*
+
+- **Every start and rebuild counts as one from an open base**, as no base is checked itself
+  before #997 and #998. So each new device reads the segments below its base once.
+- **History.** Only segments that changed something get entries, all their changes. So a
+  segment without an entry below the position is one the device did not apply itself, and a
+  purge the base held is not listed once more.
+- **One transaction** as long as the changes fit into the memory bound of the check (32 MiB
+  uncompressed). Otherwise several with whole segments. Each of them leaves a state every
+  device may have, as the order of changes does not matter (finding 8). The snapshot is owed
+  from the first one on, and the check has run only with the last.
+- **That the check ran holds under every later version of the chain** it ran under. Unlike a
+  verdict about a snapshot, it is used for no other state, and a later version adds nothing to
+  what the device could judge: a removal only makes segments stop counting, which the rebuild
+  handles. What could not be judged is a gap and is looked at again. Whether a remembered
+  "complete" still holds after the removal of a device is **not** decided by this. The first
+  use of `sync_snapshot_verdicts` has to settle it here.
+- **Above a gap.** What was applied above a missing file stays, also if that file turns out to
+  be invalid, which would have ended the stream (section 1). An honest snapshot never covers an
+  invalid segment (§13.2), and the base names the later ones itself. If the device remembers
+  an invalid segment in the part it cannot read, it applies nothing above it.
+- **Void segments** the device finds below its base are recorded, as by every other check that
+  reads them ([ADR 0010](0010-own-stream-after-lost-acl-branch.md), section 4). From then on the
+  base and the snapshots that cover them need their proof. Without a good snapshot to replay
+  from, such a device can write and name none, as it could not vouch for the effect.
+- **Not built yet:** checking the file of the base and remembering it as lacking or complete,
+  and remembering an own snapshot from a complete state as complete (rest of #996). Nothing
+  needs these records before #997 and #998.
+
 ### 7. Compaction (#341)
 
 - A base C, and the S0 its check starts from, have to be **complete**, as shown by the check or
@@ -449,8 +479,9 @@ has no effect any more, and the same warning today hits honest devices.
   values. One that **derives** a value from an old change would break this, since the state of a
   device that applied that change before does not hold the value with its clock. Such a schema
   version has to solve that first.
-- **Still assumed, to be shown by tests:** that adding old changes leaves no false conflict notice;
-  and findings 1 to 7.
+- **Shown by tests with #996** (`fillbelow_test.go`): adding old changes leaves no false conflict
+  notice, and an own newer change stays.
+- **Still assumed, to be shown by tests:** findings 1 to 7.
 
 ### Changes to other documents
 

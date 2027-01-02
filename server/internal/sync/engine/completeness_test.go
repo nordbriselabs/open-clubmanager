@@ -179,6 +179,7 @@ func TestCompletenessOfAFollower(t *testing.T) {
 	a.join(c, acl.RoleBoard)
 	c.sync()
 	c.startsAgainFrom(stale)
+	c.neverFills() // as an app version before #996
 	b.member(4, "Dora", "D")
 	syncAll(b, c)
 	if c.hasMember(2) || c.hasMember(3) || !c.hasMember(4) {

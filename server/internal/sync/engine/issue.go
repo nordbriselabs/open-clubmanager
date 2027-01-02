@@ -33,7 +33,8 @@ var (
 	// checked or rebuilt the scope under the selected chain yet (§8.3), so its
 	// positions must not become floors. It is an ErrScopeNotStarted: the next
 	// sync, or a base snapshot, resolves it. The same goes for a scope without
-	// any valid snapshot whose base is due to be checked (baserecheck.go).
+	// any valid snapshot whose base is due to be checked (baserecheck.go), and for one
+	// whose state could not be looked at for missing changes yet (fillbelow.go).
 	ErrScopeUnchecked = fmt.Errorf("%w: its data has to be checked again after the access list changed", ErrScopeNotStarted)
 	// ErrFloorsOpen: this device has not reached every floor of its own
 	// enrollment checkpoint in the scope, so it does not hand the scope on. It
@@ -227,6 +228,13 @@ func (e *Engine) planStart(ctx context.Context, chain []*acl.Version, s db.Scope
 	}
 	if slices.Contains(missing, s) {
 		return refuse(ErrOwnChangesMissing)
+	}
+	// This device may lack changes below its positions, and then so do the snapshots it
+	// wrote. If it does, it owes one from here on (ADR 0015, section 6).
+	if done, err := e.fillForStart(ctx, chain, s); err != nil {
+		return none, err
+	} else if !done {
+		return refuse(ErrScopeUnchecked)
 	}
 	// A snapshot of this device that is written but not in the folder may be the
 	// one that replaces an incomplete one there: the debt is cleared when it is

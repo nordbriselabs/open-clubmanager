@@ -51,6 +51,7 @@ func lateBelow(t *testing.T, below string) (c *voidClub, e, x *node, from string
 	putBack := c.remove(c.path(2))
 	e = newNode(t, "e", c.mem)
 	c.a.admitPinned(e, acl.RoleBoard, pinSnapshot(t, c.mem, &base{path: from, hdr: &segment.SnapshotHeader{Streams: fr}}, nil))
+	e.neverFills() // it would read the files below its base
 	e.sync()
 	c.write("vc")
 	e.sync()
