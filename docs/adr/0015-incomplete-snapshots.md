@@ -360,8 +360,12 @@ Own streams are left to the existing read-back.
   gap: without the file nobody can tell what a later change hides. If the positions of the base
   are not known either, all segments the device did not apply itself count as covered, since its
   position above them came with the base.
+  What was remembered about the base before stays in the list, also after the removal of a
+  device. Whether its stream still counts is decided when the base is checked.
 - **Complete state.** As defined above: no own segment is missing, and either the search left no
-  gap or the base is remembered as complete, and that still holds after a removal. Each snapshot
+  gap or the base is remembered as complete, and that still holds after a removal. In both cases
+  the device's own position in the stream of each removed device also has to lead on to the
+  cutoff. It may have applied another branch of that stream without a gap. Each snapshot
   the device writes from such a state is remembered as complete in the transaction that writes
   it. A state with a gap over an open base never counts as complete.
 - **A completed state is used only in the run that checked it** and under the same chain. The

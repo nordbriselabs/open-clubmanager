@@ -8,6 +8,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
@@ -26,6 +27,8 @@ type baseCheck struct {
 	// found is what the check of its file found, or what is stored about it if the file is
 	// not there or cannot be read. nil: nothing is known.
 	found *completeness
+	// stored are the segments with changes it lacks that were remembered before.
+	stored []segmentRef
 }
 
 // checkOwnBase checks the file of the base of scope s against its own segments and stores
@@ -47,12 +50,11 @@ func (e *Engine) checkOwnBase(ctx context.Context, chain []*acl.Version, s db.Sc
 	if err != nil {
 		return nil, err
 	}
-	if out.found = known; known != nil && !known.final() {
-		// The stream of a device removed since may not count any more (stillCounts).
-		known.changed = slices.DeleteFunc(known.changed, func(r segmentRef) bool { return removedSince(chain, known.at, r.device) })
-	}
-	if known != nil && known.final() {
-		return out, nil
+	if out.found = known; known != nil {
+		if known.final() {
+			return out, nil
+		}
+		out.stored = known.changed
 	}
 	raw, err := e.getLimited(ctx, out.path)
 	if errors.Is(err, transport.ErrNotExist) || errors.Is(err, transport.ErrTooLarge) || unreadable(ctx, err) {
@@ -83,6 +85,10 @@ func (c *baseCheck) covers(device string, seq uint64) bool {
 // lacks returns what to store about the base in the transaction that applies the segments
 // changed, or nil if nothing new is known. The state holds all its base holds, so a
 // segment the base covers and that changes the state is one the base lacks.
+//
+// What was remembered before stays in the list, also for a device removed since: without
+// it the base could be used although such a segment is gone. Whether the stream of that
+// device still counts is left to checkComplete, which always looks again because of the gap.
 func (c *baseCheck) lacks(changed []segmentRef) *completeness {
 	out := &completeness{verdict: snapLacking, gap: true}
 	if c.found != nil {
@@ -96,7 +102,7 @@ func (c *baseCheck) lacks(changed []segmentRef) *completeness {
 			out.changed = append(out.changed, r)
 		}
 	}
-	if len(out.changed) == 0 {
+	if !slices.ContainsFunc(out.changed, func(r segmentRef) bool { return !slices.Contains(c.stored, r) }) {
 		return nil
 	}
 	return out
@@ -105,10 +111,15 @@ func (c *baseCheck) lacks(changed []segmentRef) *completeness {
 // completeState reports whether the state of scope s is complete (ADR 0015, section 6):
 // fillBelow could read and judge every segment below the positions that this device did not
 // apply itself, or the base is known to be complete. In both cases this device applied the
-// rest itself. No own segment may be missing either.
-func (e *Engine) completeState(ctx context.Context, chain []*acl.Version, s db.Scope) (bool, error) {
+// rest itself. No own segment may be missing either. And the positions streams of the state
+// have to lead to the cutoffs of removed devices: this device may have applied another
+// branch of such a stream, and then the real one may hold what the state lacks.
+func (e *Engine) completeState(ctx context.Context, chain []*acl.Version, s db.Scope, streams map[string]segment.Frontier) (bool, error) {
 	var missing bool
 	if err := e.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_streams s WHERE s.device_id = ? AND s.scope = ? AND `+missingOwn+`)`, e.self(), s).Scan(&missing); err != nil || missing {
+		return false, err
+	}
+	if leads, err := e.allLeadToCutoff(ctx, chain[len(chain)-1], s, streams); err != nil || !leads {
 		return false, err
 	}
 	st, err := e.filledState(ctx, chain, s)

@@ -586,7 +586,7 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 	if how.dry {
 		return true, nil
 	}
-	complete, err := e.completeState(ctx, chain, s)
+	complete, err := e.completeState(ctx, chain, s, checked)
 	if err != nil {
 		return false, err
 	}

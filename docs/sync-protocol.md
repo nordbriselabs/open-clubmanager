@@ -1716,9 +1716,10 @@ of the pull:
   segments that changed the state as ones the base lacks, in the transaction that applies
   them.
 - The state is *complete* if no own segment is missing and every segment could be read and
-  judged, or the base is remembered as complete. A snapshot the device writes from such a
-  state is remembered as complete in the same transaction. It stays so when old segments
-  are gone.
+  judged, or the base is remembered as complete. The device's position in the stream of
+  each removed device also has to lead on to the cutoff by the hashes. A snapshot the
+  device writes from such a state is remembered as complete in the same transaction. It
+  stays so when old segments are gone.
 - Otherwise a segment that is missing, cannot be read, or cannot be judged yet stops
   nothing else. What lies above it is applied, and the scope counts as looked at. The
   device goes on writing snapshots and approving, as every other device finds the same

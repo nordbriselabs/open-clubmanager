@@ -164,7 +164,7 @@ func (e *Engine) fillBelow(ctx context.Context, chain []*acl.Version, s db.Scope
 		return 0, err
 	}
 	lacks := own.lacks(found.changed)
-	finds := e.keepFinds(s, head.Hash(), run)
+	finds := e.keepFinds(s, head.Hash(), own.hash, run)
 	// By their clocks, so that a row is there before a change or an erasure of it.
 	refs := slices.Clone(found.changed)
 	slices.SortFunc(refs, func(a, b segmentRef) int {
@@ -240,23 +240,27 @@ func (e *Engine) fillBelow(ctx context.Context, chain []*acl.Version, s db.Scope
 }
 
 // unstoredFinds are the void and the invalid segments found under the ACL head, by device.
+// The invalid ones are stored for the snapshot with the hash base, so they hold for it only.
 type unstoredFinds struct {
 	head    string
+	base    string
 	voids   map[string][]voidSegment
 	invalid map[string][]uint64
 }
 
 // keepFinds adds to those of run what is not stored yet of an earlier search of scope s
 // under the same head, and keeps all of it until it is stored: if that fails, the files may
-// be gone the next time.
-func (e *Engine) keepFinds(s db.Scope, head string, run *snapReplay) unstoredFinds {
-	out := unstoredFinds{head: head, voids: run.voids, invalid: run.invalid}
+// be gone the next time. Invalid ones found below another base than the present one go.
+func (e *Engine) keepFinds(s db.Scope, head, base string, run *snapReplay) unstoredFinds {
+	out := unstoredFinds{head: head, base: base, voids: run.voids, invalid: run.invalid}
 	if earlier, ok := e.fillFinds[s]; ok && earlier.head == head {
 		for d, voids := range earlier.voids {
 			out.voids[d] = append(out.voids[d], voids...)
 		}
-		for d, seqs := range earlier.invalid {
-			out.invalid[d] = append(out.invalid[d], seqs...)
+		if earlier.base == base {
+			for d, seqs := range earlier.invalid {
+				out.invalid[d] = append(out.invalid[d], seqs...)
+			}
 		}
 	}
 	if e.fillFinds == nil {

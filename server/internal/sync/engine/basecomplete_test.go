@@ -5,10 +5,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
@@ -229,6 +231,86 @@ func TestRememberedCompleteAfterARemovalWithoutFiles(t *testing.T) {
 	c.a.wantCheck(b, snapComplete, nil, nil)
 	c.a.restart()
 	c.a.wantCheck(b, snapComplete, nil, nil)
+}
+
+// What is remembered about the base stays whole after a device was removed whose stream leads
+// to its cutoff, also if the file of the base is missing for a while. So the base is not used
+// without a change it is known to lack.
+func TestKnownLackOfTheBaseAfterARemoval(t *testing.T) {
+	t.Parallel()
+	c := newVoidClub(t, acl.RoleBoard)
+	old := c.a.stateNow()
+	c.write("ccc")
+	c.r.sync()
+	c.r.member(50, "Of", "Another")
+	c.r.sync()
+	c.a.startsFromState(c.r, old)
+	base := c.a.coreBase()
+	c.remove(c.path(2))
+	if rep := c.a.sync(); rep.Filled != 2 {
+		t.Fatalf("filled %d, want segment 3 of w and segment 1 of r", rep.Filled)
+	}
+	c.a.wantBase("lacking", true, 1, 3)
+
+	c.removeW()
+	c.a.restart()
+	putBack := c.remove(base)
+	c.a.fill()
+	c.a.wantBase("lacking", true, 1, 3)
+	putBack()
+	c.remove(c.path(3))
+	c.a.restart()
+	b := c.a.validSnapshot(base)
+	if _, gone := c.a.completed(b, c.a.complete(b)); gone == nil || gone.device != c.w.dev.ID || gone.seq != 3 {
+		t.Errorf("waits for %+v, want segment 3 of w", gone)
+	}
+}
+
+// A device took another branch of a stream than the one that leads to the cutoff of its
+// device, and has no gap. What it writes after the removal, before it read the stream again,
+// is not remembered as complete: the real branch may hold what it lacks.
+func TestOwnSnapshotOverAForkOfARemovedDevice(t *testing.T) {
+	t.Parallel()
+	c := newVoidClub(t, acl.RoleBoard)
+	c.write("ccc")
+	c.a.sync()
+	back3 := c.remove(c.path(3))
+	c.w.take(c.path(2))
+	c.mem.Put(c.path(2), c.w.craft(craft{scope: core, seq: 2, prev: &c.hashes[0], ops: []op.Op{memberOp("forked", hlcAt(time.Now(), 9), 99)}}))
+	c.r.sync()
+	if st := c.r.filled(); !st.done || st.gap || !c.r.has("forked") {
+		t.Fatalf("%+v, forked %v", st, c.r.has("forked"))
+	}
+	c.remove(c.path(2))
+	back3()
+	c.removeW()
+	c.r.refresh()
+	c.r.staleSnapshot()
+	if got := c.r.complete(c.r.validSnapshot(c.r.newestOwn())); got.verdict != snapOpen {
+		t.Errorf("%s, want open", got.verdict)
+	}
+}
+
+// An invalid segment that could not be stored belongs to the base it was found below. It is
+// not stored for another one the scope was rebuilt from since.
+func TestUnstoredInvalidSegmentOfAnEarlierBase(t *testing.T) {
+	t.Parallel()
+	c, e, _, _ := lateInvalid(t)
+	e.looksAgain()
+	e.exec(`CREATE TRIGGER fail BEFORE INSERT ON sync_base_invalid BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+	func() {
+		defer e.eng.withKeys()()
+		if err := e.eng.fillScopes(ctx, e.club.Chain(), &Report{}); err == nil || !strings.Contains(err.Error(), "disk full") {
+			t.Fatalf("fill: %v", err)
+		}
+	}()
+	e.exec(`DROP TRIGGER fail`)
+	c.remove(c.path(2))
+	e.exec(`UPDATE sync_scopes SET hash = 'another base' WHERE scope = ?`, core)
+	e.fill()
+	if n := e.count(`SELECT COUNT(*) FROM sync_base_invalid WHERE base_hash = 'another base'`); n != 0 || !e.filled().done {
+		t.Errorf("%d rows for the other base, %+v", n, e.filled())
+	}
 }
 
 // An invalid segment the search finds itself is remembered with the changes. So nothing
