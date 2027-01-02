@@ -98,9 +98,9 @@ type Engine struct {
 	opens map[string]openCheck
 	// fillWaits holds, by scope, what fillBelow found missing the last time.
 	fillWaits map[db.Scope][]snapWait
-	// fillVoids holds, by scope, the void segments fillBelow found until they are
-	// stored.
-	fillVoids map[db.Scope]unstoredVoids
+	// fillFinds holds, by scope, the void and the invalid segments fillBelow found until
+	// they are stored.
+	fillFinds map[db.Scope]unstoredFinds
 	// startFilled is what TakeFilled returns next.
 	startFilled atomic.Bool
 	// keepBytes overrides maxKeptBytes when positive.

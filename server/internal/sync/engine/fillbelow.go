@@ -123,9 +123,13 @@ func (e *Engine) TakeFilled() bool { return e.startFilled.Swap(false) }
 // lead to is applied, and the scope counts as looked at. An error is one of the database
 // or the end of ctx, and the scope is then looked at again.
 //
-// The void segments found on the way are recorded with the changes. They need not lie below
-// a base that can be read, unlike for rememberBaseFinds: the hashes lead to them from the
-// position of the device itself.
+// The void and the invalid segments found on the way are recorded with the changes. They
+// need not lie below a base that can be read, unlike for rememberBaseFinds: the hashes lead
+// to them from the position of the device itself, and what it did not apply came with the
+// base.
+//
+// Before that the file of the base is checked as well, and what it lacks is stored at the
+// latest in the transaction that completes the state (checkOwnBase).
 //
 // The changes are applied in one transaction. If they are too large to be kept in memory
 // (maxKeptBytes), it takes several, each with whole segments, and the scope counts as
@@ -150,11 +154,17 @@ func (e *Engine) fillBelow(ctx context.Context, chain []*acl.Version, s db.Scope
 			delete(e.fillWaits, s)
 		}
 	}
+	// First, so that what the base lacks is stored before the state holds it.
+	own, err := e.checkOwnBase(ctx, chain, s)
+	if err != nil {
+		return 0, err
+	}
 	found, run, err := e.belowPositions(ctx, chain, s)
 	if err != nil {
 		return 0, err
 	}
-	voids := e.keepVoids(s, head.Hash(), run.voids)
+	lacks := own.lacks(found.changed)
+	finds := e.keepFinds(s, head.Hash(), run)
 	// By their clocks, so that a row is there before a change or an erasure of it.
 	refs := slices.Clone(found.changed)
 	slices.SortFunc(refs, func(a, b segmentRef) int {
@@ -180,8 +190,19 @@ func (e *Engine) fillBelow(ctx context.Context, chain []*acl.Version, s db.Scope
 			if ok, err = onHead(ctx, tx, head.Hash()); err != nil || !ok {
 				return err
 			}
-			for _, d := range slices.Sorted(maps.Keys(voids)) {
-				if err := addRuns(ctx, tx, d, s, voids[d]); err != nil {
+			for _, d := range slices.Sorted(maps.Keys(finds.voids)) {
+				if err := addRuns(ctx, tx, d, s, finds.voids[d]); err != nil {
+					return err
+				}
+			}
+			if err := recordInvalid(ctx, tx, head.Hash(), s, own.hash, finds.invalid); err != nil {
+				return err
+			}
+			if lacks != nil || len(finds.invalid) > 0 {
+				e.proofs = nil // the base may have been S0 of one (replayFromOwnBase)
+			}
+			if lacks != nil {
+				if err := putVerdict(ctx, tx, head.Hash(), s, own.path, own.hash, lacks); err != nil {
 					return err
 				}
 			}
@@ -202,7 +223,7 @@ func (e *Engine) fillBelow(ctx context.Context, chain []*acl.Version, s db.Scope
 		if !ok {
 			return n, nil
 		}
-		delete(e.fillVoids, s)
+		delete(e.fillFinds, s)
 		n += len(part)
 		if last {
 			break
@@ -212,32 +233,37 @@ func (e *Engine) fillBelow(ctx context.Context, chain []*acl.Version, s db.Scope
 		e.fillWaits = map[db.Scope][]snapWait{}
 	}
 	e.fillWaits[s] = found.waits
-	if len(voids) > 0 {
+	if len(finds.voids) > 0 {
 		return n, e.explainVoids(ctx, chain)
 	}
 	return n, nil
 }
 
-// unstoredVoids are void segments found under the ACL head, by device.
-type unstoredVoids struct {
-	head     string
-	byDevice map[string][]voidSegment
+// unstoredFinds are the void and the invalid segments found under the ACL head, by device.
+type unstoredFinds struct {
+	head    string
+	voids   map[string][]voidSegment
+	invalid map[string][]uint64
 }
 
-// keepVoids adds to found what is not stored yet of an earlier search of scope s under the
-// same head, and keeps all of it until it is stored: if that fails, the files may be gone
-// the next time.
-func (e *Engine) keepVoids(s db.Scope, head string, found map[string][]voidSegment) map[string][]voidSegment {
-	if earlier, ok := e.fillVoids[s]; ok && earlier.head == head {
-		for d, voids := range earlier.byDevice {
-			found[d] = append(found[d], voids...)
+// keepFinds adds to those of run what is not stored yet of an earlier search of scope s
+// under the same head, and keeps all of it until it is stored: if that fails, the files may
+// be gone the next time.
+func (e *Engine) keepFinds(s db.Scope, head string, run *snapReplay) unstoredFinds {
+	out := unstoredFinds{head: head, voids: run.voids, invalid: run.invalid}
+	if earlier, ok := e.fillFinds[s]; ok && earlier.head == head {
+		for d, voids := range earlier.voids {
+			out.voids[d] = append(out.voids[d], voids...)
+		}
+		for d, seqs := range earlier.invalid {
+			out.invalid[d] = append(out.invalid[d], seqs...)
 		}
 	}
-	if e.fillVoids == nil {
-		e.fillVoids = map[db.Scope]unstoredVoids{}
+	if e.fillFinds == nil {
+		e.fillFinds = map[db.Scope]unstoredFinds{}
 	}
-	e.fillVoids[s] = unstoredVoids{head: head, byDevice: found}
-	return found
+	e.fillFinds[s] = out
+	return out
 }
 
 // belowPositions makes the check of checkComplete for the state of scope s itself: with
@@ -245,7 +271,7 @@ func (e *Engine) keepVoids(s db.Scope, head string, found map[string][]voidSegme
 // passed over as void.
 func (e *Engine) belowPositions(ctx context.Context, chain []*acl.Version, s db.Scope) (*completeness, *snapReplay, error) {
 	run := e.newReplay()
-	walks, err := e.unappliedStreams(ctx, s)
+	walks, err := e.unappliedStreams(ctx, chain, s)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -265,7 +291,7 @@ func (e *Engine) belowPositions(ctx context.Context, chain []*acl.Version, s db.
 
 // unappliedStreams returns, by device, a walk down each stream of another device that
 // has segments below its position that this device did not apply, void ones included.
-func (e *Engine) unappliedStreams(ctx context.Context, s db.Scope) (map[string]*streamWalk, error) {
+func (e *Engine) unappliedStreams(ctx context.Context, chain []*acl.Version, s db.Scope) (map[string]*streamWalk, error) {
 	walks := map[string]*streamWalk{}
 	rows, err := e.DB.QueryContext(ctx, `SELECT device_id, seq, COALESCE(hash, '') FROM sync_streams WHERE scope = ? AND device_id != ? AND seq > 0`, s, e.self())
 	if err != nil {
@@ -312,7 +338,7 @@ func (e *Engine) unappliedStreams(ctx context.Context, s db.Scope) (map[string]*
 			w.voids = append(w.voids, r)
 		}
 	}
-	if err := e.rememberedInvalid(ctx, s, walks); err != nil {
+	if err := e.rememberedInvalid(ctx, chain, s, walks); err != nil {
 		return nil, err
 	}
 	for d, w := range walks {
@@ -329,24 +355,18 @@ func (e *Engine) unappliedStreams(ctx context.Context, s db.Scope) (map[string]*
 // rememberedInvalid adds to walks the segments of scope s that were found invalid below any
 // base (sync_base_invalid). The record does not say of which branch of the stream it is. That
 // matters only while a file is missing, and then it is better to wait for it than to take
-// changes that may not count.
-func (e *Engine) rememberedInvalid(ctx context.Context, s db.Scope, walks map[string]*streamWalk) error {
-	rows, err := e.DB.QueryContext(ctx, `SELECT DISTINCT device_id, seq FROM sync_base_invalid WHERE scope = ?`, s)
+// changes that may not count. One found under a version outside chain does not count: the
+// segment may be valid now, and if its file never comes back, what lies above it would be
+// left out for good. It is missing then like any other file.
+func (e *Engine) rememberedInvalid(ctx context.Context, chain []*acl.Version, s db.Scope, walks map[string]*streamWalk) error {
+	invalid, err := e.invalidUnder(ctx, chain, s)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var d string
-		var seq uint64
-		if err := rows.Scan(&d, &seq); err != nil {
-			return err
-		}
-		if w := walks[d]; w != nil {
-			w.invalid = append(w.invalid, seq)
-		}
+	for d, w := range walks {
+		w.invalid = invalid[d]
 	}
-	return rows.Err()
+	return nil
 }
 
 // fillIn applies the segments segs, in the order of their clocks, in tx. The device owes

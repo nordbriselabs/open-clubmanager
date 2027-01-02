@@ -381,6 +381,8 @@ type snapReplay struct {
 	clocks map[segmentRef]string
 	// voids are the void segments read, by device.
 	voids map[string][]voidSegment
+	// invalid are the seqs of the invalid segments read, by device.
+	invalid map[string][]uint64
 	// kept is the uncompressed size of the changes in memory, and limit its bound.
 	kept, limit int
 }
@@ -494,6 +496,7 @@ func (e *Engine) walk(ctx context.Context, chain []*acl.Version, s db.Scope, w *
 				return nil
 			}
 			run.refuse(w)
+			run.invalid[r.device] = append(run.invalid[r.device], r.seq)
 		}
 		w.next = segmentRef{r.device, s, r.seq - 1, prev}
 	}
@@ -577,7 +580,7 @@ func (e *Engine) stillCounts(ctx context.Context, chain []*acl.Version, s db.Sco
 
 func (e *Engine) newReplay() *snapReplay {
 	run := &snapReplay{read: map[segmentRef]bool{}, off: map[string]bool{}, untied: map[string]segmentRef{}, clocks: map[segmentRef]string{},
-		voids: map[string][]voidSegment{}, limit: maxKeptBytes}
+		voids: map[string][]voidSegment{}, invalid: map[string][]uint64{}, limit: maxKeptBytes}
 	if e.keepBytes > 0 {
 		run.limit = e.keepBytes
 	}
@@ -592,7 +595,7 @@ func (e *Engine) replayOwnSegments(ctx context.Context, chain []*acl.Version, s 
 		walks[d] = &streamWalk{frontier: r, next: r}
 	}
 	// A rebuild must not bring back what fillBelow leaves out.
-	if err := e.rememberedInvalid(ctx, s, walks); err != nil {
+	if err := e.rememberedInvalid(ctx, chain, s, walks); err != nil {
 		return nil, nil, err
 	}
 	run := e.newReplay()

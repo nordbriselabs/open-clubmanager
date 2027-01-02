@@ -14,7 +14,7 @@ func TestRestoreKeepsBaseInvalid(t *testing.T) {
 	plain := backupOf(t, newNode(t, "p", transport.NewMemory()).conn)
 	record := func(base string, seq int) {
 		t.Helper()
-		if _, err := a.conn.Exec(`INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq) VALUES ('finance', ?, 'd', ?)`, base, seq); err != nil {
+		if _, err := a.conn.Exec(`INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq, acl_head) VALUES ('finance', ?, 'd', ?, ?)`, base, seq, "v of "+base); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -27,7 +27,7 @@ func TestRestoreKeepsBaseInvalid(t *testing.T) {
 	record("both", 5)
 	record("only the replaced one", 4)
 
-	const list = `SELECT group_concat(base_hash || ' ' || seq, '; ') FROM (SELECT * FROM sync_base_invalid ORDER BY base_hash, seq)`
+	const list = `SELECT group_concat(base_hash || ' ' || seq, '; ') FROM (SELECT * FROM sync_base_invalid WHERE acl_head = 'v of ' || base_hash ORDER BY base_hash, seq)`
 	const want = "both 2; both 5; only the backup 3; only the replaced one 4"
 	restored, reason := restoreOver(t, a.conn, backup)
 	if got := queryString(t, restored, list); reason != "" || got != want {
