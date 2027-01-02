@@ -23,8 +23,8 @@ import (
 // changes nothing.
 //
 // "Complete" is no proof of the content: a snapshot may still hold made-up values. What
-// was found is kept in completerecord.go. Every start and a rebuild by the enrollment
-// checkpoint use it (completedstart.go, opensearch.go), nothing else does yet (#998, #999,
+// was found is kept in completerecord.go. Every start and every rebuild use it
+// (completedstart.go, opensearch.go, rebuildloss.go), nothing else does yet (#999,
 // #686). The state of the
 // device itself is checked in the same way (fillbelow.go).
 

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -14,8 +15,8 @@ import (
 
 // This file chooses among the snapshots of the folder while a segment below some of them is
 // missing (ADR 0015, sections 2 and 3): one that is complete or can be completed comes before
-// an older open one, and if all are open, they must not contradict each other. Only a start
-// uses it. A rebuild, where the device has data to lose, does not yet (section 4, #998).
+// an older open one, and if all are open, they must not contradict each other. In a rebuild the
+// device has data to lose, which rebuildloss.go sees to (section 4).
 
 // openSearch keeps what a search for a base passed over.
 type openSearch struct {
@@ -305,15 +306,67 @@ func contradicted(s db.Scope, b *base, others openComparison) *ScopeStart {
 	return st
 }
 
-// finalAfter returns the first snapshot that searchBase takes on joining instead of the open
+// openRebuild chooses among the open snapshots for a rebuild of a scope without a checkpoint
+// entry (rebuildSnapshot), by the rules of searchBase.
+type openRebuild struct {
+	*openSearch
+	files []snapshotFile
+	// over are the positions of those passed over because they contradict another snapshot and
+	// their author replaced them. One that does not cover them was not compared with them.
+	over []map[string]segment.Frontier
+	// contradiction is the first one found, or nil. Once it is one between two snapshots that
+	// are not replaced (ends), only the base the scope rests on may still be used.
+	contradiction *ScopeStart
+	ends          bool
+}
+
+// accepts reports whether the scope may be rebuilt from b, as far as the other snapshots show.
+// What the base the scope rests on holds is in the state already, so that one is not compared.
+func (o *openRebuild) accepts(ctx context.Context, b *base) (bool, error) {
+	done, err := o.e.complete(ctx, o.chain, o.scope, b)
+	if err != nil || done.gone != nil {
+		return false, err
+	}
+	own, err := o.e.ownBase(ctx, o.scope)
+	if err != nil {
+		return false, err
+	}
+	if own != nil && own.hash == b.hash {
+		return true, nil
+	}
+	if o.ends || slices.ContainsFunc(o.over, func(at map[string]segment.Frontier) bool { return !covers(b.hdr.Streams, at) }) {
+		return false, nil
+	}
+	others, err := o.e.compareOpen(ctx, o.chain, o.scope, b, b.mayLack(), nil)
+	if err != nil || (others.unread && others.contradicts == nil) {
+		return false, err
+	}
+	if others.contradicts == nil {
+		return true, nil
+	}
+	o.contradiction = cmp.Or(o.contradiction, contradicted(o.scope, b, others))
+	over, err := o.e.replaced(ctx, o.chain, o.scope, b, o.files, nil)
+	if err != nil {
+		return false, err
+	}
+	if over {
+		o.over = append(o.over, b.hdr.Streams)
+	} else {
+		o.ends = true
+	}
+	return false, nil
+}
+
+// finalAfter returns the first snapshot that searchBase takes instead of the open
 // one b it found at index at of cands: a later one that lacks nothing or can be completed,
 // meets the same rules, contradicts none it covers and gets to the positions of all before it,
 // whether or not they could be used. Otherwise nothing would say that it may lack a change only
-// they hold, as b does by being open. over are the ones passed over for a contradiction, and
+// they hold, as b does by being open. In a rebuild it has to get to need instead: then it holds
+// what the device has. over are the ones passed over for a contradiction, and
 // replacement and minHLC those of searchBase. It returns nil if there is none: then b is used,
 // as nothing speaks against it. So nothing is reported about the others. With the snapshot it
 // returns the older ones that contradict a floor.
-func (e *Engine) finalAfter(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, b *base, cands []snapshotFile, at int, over []passedOver, replacement bool, minHLC string) (*base, []FloorConflict, error) {
+func (e *Engine) finalAfter(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, b *base, cands []snapshotFile, at int, over []passedOver, replacement bool, minHLC string, need map[string]target) (*base, []FloorConflict, error) {
 	search, err := e.newOpenSearch(ctx, chain, s)
 	if err != nil {
 		return nil, nil, err
@@ -346,14 +399,22 @@ func (e *Engine) finalAfter(ctx context.Context, chain []*acl.Version, cp *check
 		ok := usable(n.hdr.Streams, search.segs) &&
 			(!replacement || (n.hdr.ACLVersion >= cp.ACL.Version && reachesFloors(n.hdr.Streams, sc.Frontiers))) &&
 			!slices.ContainsFunc(over, func(o passedOver) bool { return !covers(n.hdr.Streams, o.streams) })
-		if ok {
+		switch {
+		case !ok:
+		case need != nil:
+			var v gapVerdict
+			if n.gap, v, err = e.bridge(ctx, chain, s, n.hdr.Streams, search.segs, need); err != nil {
+				return nil, nil, err
+			}
+			ok = v == gapClosed
+		default:
 			if ok, err = search.reaches(ctx, n.hdr); err != nil {
 				return nil, nil, err
 			}
 		}
 		if ok {
 			st := &ScopeStart{Scope: s}
-			used, _, _, err := e.replayAccepts(ctx, chain, s, sc, n, baseUse{candidate: true, passed: true}, nil, st)
+			used, _, _, err := e.replayAccepts(ctx, chain, s, sc, n, baseUse{candidate: true, passed: true, rebuild: need != nil}, nil, st)
 			if err != nil {
 				return nil, nil, err
 			}

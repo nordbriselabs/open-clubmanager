@@ -3,7 +3,8 @@
 - **Status:** Accepted; the check of section 1 is built (#995), each device completes its
   own state and remembers what its base lacks (section 6, #996), and a start by the
   checkpoint (#997) or without an entry (first part of #998) uses and compares completed
-  states (sections 2 and 3). The rest follows with #686, #998 and #999
+  states (sections 2 and 3). A rebuild from an open base loses nothing the device has
+  (section 4, second part of #998). The rest follows with #686, #998 and #999
 - **Date:** 2027-01-01
 - **Issue:** #685
 - **Refines:** §8.4, §15.1, §15.2 and §17.4 of the
@@ -267,11 +268,10 @@ others, and going on after a refused candidate, for a scope with an entry.
   nobody can prove. **Limit:** a snapshot that refutes a candidate that was passed over, by covering
   it, need not be covered by the base used later. If neither of these two covers the other, nothing
   compares them, and only the notice is left.
-- **In a rebuild**, until the rule on field clocks is built (section 4), only a base that lacks
-  nothing may follow one that could not be used or a replaced S0 that differs: before, the rebuild
-  stayed pending then, and the data stayed. An open base the scope rests on is not compared with
+- **In a rebuild** an open base the scope rests on is not compared with
   the snapshots that cover it, and with those it covers only after another candidate was passed
-  over, and then it is not used in any case.
+  over. *(Until the second part of #998 only a base that lacks nothing could follow one that could
+  not be used or a replaced S0 that differs. The rule on field clocks replaced that.)*
 - **Migrations.** All up to 72 were read for this. None changes a value of a synced table: they add
   tables, columns with a constant default or `NULL`, and local tables. So honest snapshots from
   before and after one hold the same values for the same clocks. A later one that changes values
@@ -304,15 +304,13 @@ that is complete or can be completed, without an entry and in the search for one
   over the same missing segment, each before it has read the last segment of the other, the newest of
   each covers no replaced one of the other. The scope then waits until one snapshot covers both.
 - **Not changed:** the oldest snapshot that lacks nothing is used without a comparison, also if a
-  segment after it is missing (#505). The scope is incomplete then. A rebuild does not prefer a
-  complete candidate yet.
+  segment after it is missing (#505). The scope is incomplete then.
 
 **Not built yet:**
 
-- the rebuild (section 4), with and without an entry (#998), and the comparison before an approval
-  (#686);
-- the completed state in the proof after a fork (section 8): a snapshot of the lost branch that
-  lacks a change stays refused, as a rebuild without an entry would load it without the change.
+- the comparison before an approval (#686);
+- the completed state in the proof after a fork (section 8, #998): a snapshot of the lost branch
+  that lacks a change stays refused.
 
 **What the exception for a replaced S0 costs.** It hides no loss of anything S0 holds, as the
 snapshot that is used is itself checked against S0, and not only the one that replaced it. It can
@@ -340,6 +338,38 @@ Among the open ones the order of candidates stays as it is. In particular the ow
 last resort where it covers a void segment (§15.1; ADR 0010, section 4). A base that is complete,
 or completed without a gap, needs no check of the clocks: it holds every change up to its
 frontiers that counts.
+
+*(Built with the second part of #998:)*
+
+- **Which base.** The choice is in §15.1 and §17.4 of the specification. A complete one comes
+  first, with and without an entry. It only has to reach the verified positions, not those of the
+  ones passed over, as it then holds what the device has. With an entry a contradiction met before
+  it still ends the search (section 3), and the data stays.
+- **More than the rule above:** the changes in the history count as well. The clock of a field shows
+  only the newest change. If that one is taken away, an older one has to come back, and an open base
+  may lack it. And of a removed device whose stream goes on behind its cutoff, or a stream with
+  void segments, not everything is left out of the check, but only what has to go: the history says
+  which segment a change came with. Otherwise the commonest rebuild, after the removal of a device
+  that had written on, would check nothing of its stream.
+- **Not checked** is what the client cannot tell apart from that: a change that came with the base if
+  that base goes beyond the cutoff, or if a void segment holds its HLC, and the stream of a removed
+  device if the files show that the client followed another branch of it. If the files for that are
+  missing, the changes count, and the data stays.
+- **Another clock epoch** for the same change is not a loss: after a change of branch a segment may
+  count under another one.
+- **A refused base** is remembered in memory for an hour, unless something it waits for arrives.
+  Measured on a development machine with a snapshot of 5000 members, a refused attempt took 2.4 s of a
+  sync, and 0.2 s with the memory. Without it every sync of a pending scope would pay that for each
+  open base.
+- **Erasures.** The mark of a final erasure is a clock like any other. So an open base without one
+  whose segment is gone is not used, and the value does not come back.
+- **Tests** (`rebuildloss_test.go`): with the rule switched on for complete bases too, no rebuild in the
+  other tests of the engine was refused but those that lose changes on purpose. That was a one-time
+  check.
+- **Still open:** an own change that is only in the state, as the own segment is gone after a restore,
+  is lost if a complete base without it is used. The scope is reported incomplete then. To refuse
+  that, the device would first have to know that the segment cannot be read back: while a rebuild
+  waits, it is not read back.
 
 ### 5. Approval
 
@@ -409,8 +439,8 @@ Own streams are left to the existing read-back.
 
 *(Made precise with the first part of #996:)*
 
-- **Every start and rebuild counts as one from an open base**, as not every base is checked
-  before it is loaded until #998. So each new device reads the segments below its base once.
+- **Every start and rebuild counts as one from an open base**, as not every base was checked
+  before it was loaded until #998. So each new device reads the segments below its base once.
 - **History.** Only segments that changed something get entries, all their changes. So a
   segment without an entry below the position is one the device did not apply itself, and a
   purge the base held is not listed once more.
@@ -645,13 +675,13 @@ has no effect any more, and the same warning today hits honest devices.
 - **Shown by tests with #996** (`fillbelow_test.go`, `basecomplete_test.go`): adding old changes
   leaves no false conflict notice, and an own newer change stays. A base counts as lacking also if
   a later change hides the one it lacks, and after the removal that takes the later one away the
-  earlier one is there, as long as its file is. Without the file the rebuild needs #998.
+  earlier one is there, as long as its file is. Without the file nothing is rebuilt (#998).
 - **Shown by tests with #997** (`opencompare_test.go`, `completeness_honest_test.go`): honest
   snapshots do not contradict each other, with and without the segments between them. Among them are
   those with waiting changes, purges, edits of a row another device erased, older schema versions,
   and those around a restore, a removal and a fork of the access list.
-- **Shown by tests with #998** (`unnamedstart_test.go`, and a throwaway test for the rebuild, on
-  `main` at `94d4dc4`): findings 5 and 6. A device without an entry started from X without a
+- **Shown by tests with #998** (`unnamedstart_test.go` and `rebuildloss_test.go`, before the
+  changes): findings 5 and 6. A device without an entry started from X without a
   comparison. If a segment was gone as well, a rebuild after a removal took a change away for good
   that the device had had before: without an entry also if a complete snapshot was there, and with an
   entry (`kind: "streams"`, or the named snapshot gone) if there was nothing to compare X with.

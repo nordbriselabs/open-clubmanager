@@ -770,6 +770,12 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVe
 		return nil, nil
 	}
 	if need != nil {
+		if refused, err := e.refusesBase(ctx, chain[len(chain)-1], s, b.hash, need); err != nil {
+			return nil, err
+		} else if refused {
+			st.Reason = StartRebuildBehind
+			return nil, nil
+		}
 		segs, err := e.scopeSegments(ctx, s)
 		if err != nil {
 			return nil, err
@@ -805,11 +811,11 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVe
 // gap of a candidate that was skipped because it did not. The floors of sc
 // are the ones lowered to the cutoffs (effectiveFloors). A candidate that cannot
 // be used and contradicts no other snapshot does not end the search (ADR 0015,
-// section 2); on a rebuild only one that is known to lack nothing may follow it. Nor does an
+// section 2); nor does one a rebuild would lose a change with (refusesBase). Nor does an
 // open one that contradicts another, if its author replaced it (section 3). The base found then
 // has to cover each of these, and so was compared with it. Without one, the first of these
 // contradictions is recorded with its warning, also with an error. Any other
-// contradiction ends the search. On joining, a later candidate that lacks nothing is preferred
+// contradiction ends the search. A later candidate that lacks nothing is preferred
 // to an open one (finalAfter). On a rebuild the scope's own base is tried once more at the
 // end (withOwnBase), as a replacement if a candidate contradicted the verified state.
 func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, minHLC string, replacement bool, need map[string]target, st *ScopeStart) (b *base, behind gapVerdict, err error) {
@@ -882,6 +888,14 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			continue
 		}
 		if need != nil {
+			if refused, err := e.refusesBase(ctx, chain[len(chain)-1], s, b.hash, need); err != nil {
+				return nil, gapClosed, err
+			} else if refused {
+				// A rebuild from it would lose a change this device has. Nobody is to blame
+				// for that.
+				behind = max(behind, gapOpen)
+				continue
+			}
 			gap, v, err := e.bridge(ctx, chain, s, b.hdr.Streams, segs, need)
 			if err != nil {
 				return nil, gapClosed, err
@@ -922,13 +936,8 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			// contradicts. A later one may cover both.
 			continue
 		}
-		if passed && need != nil && b.completion != nil && !b.completion.found.final() {
-			// A rebuild takes away what the device has. Nobody can say what this one lacks, so
-			// the data stays as it is, as it did while the search ended at the first one.
-			continue
-		}
-		if need == nil && b.completion != nil && !b.completion.found.final() {
-			better, conflicts, err := e.finalAfter(ctx, chain, cp, s, sc, b, cands, i, over, replacement, minHLC)
+		if b.mayLack() {
+			better, conflicts, err := e.finalAfter(ctx, chain, cp, s, sc, b, cands, i, over, replacement, minHLC, need)
 			if err != nil {
 				return nil, behind, err
 			}
@@ -984,8 +993,8 @@ type passedOver struct {
 // no replay yielded another state, not even one that proves nothing.
 //
 // An open b, and one for which an S0 or another candidate was passed over, is then compared
-// with the other snapshots (compareOpen). In a rebuild, an open b for which an S0 was passed
-// over is refused. An open one the scope rests on already is not compared with those that
+// with the other snapshots (compareOpen). In a rebuild, an
+// open one the scope rests on already is not compared with those that
 // cover it, and with those it covers only after another candidate was passed over: what it
 // holds is in the state, and it is the last resort (ADR 0015, section 4).
 //
@@ -1006,7 +1015,7 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 	unverified := func() { st.note(use.noted, b.path, StartReplayUnverified, false, "") }
 	contradiction := func(c Contradiction) (*base, *passedOver, bool, error) {
 		c.Path, c.Author = b.path, b.hdr.DeviceID
-		if use.candidate && !use.rebuild && b.completion != nil && !b.completion.found.final() {
+		if use.candidate && b.mayLack() {
 			// An open one is no start if its author replaced it (ADR 0015, section 3). The
 			// next one has to hold what it holds (searchBase).
 			files, err := e.snapshotFiles(ctx, s)
@@ -1084,10 +1093,6 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 			return unusable(false)
 		}
 		open := !done.found.final()
-		if open && use.rebuild && res.passed != nil {
-			// This device may hold what neither of them does, and a rebuild would take it away.
-			return contradiction(*res.passed)
-		}
 		if open && use.rebuild {
 			own, err := e.ownBase(ctx, s)
 			if err != nil {

@@ -11,8 +11,8 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 )
 
-// This file uses the check of completeness.go for a start and for a rebuild by the pinned
-// checkpoint (ADR 0015, sections 2 and 3). Two snapshots are compared by their completed
+// This file uses the check of completeness.go for a start and for a rebuild
+// (ADR 0015, sections 2 and 3). Two snapshots are compared by their completed
 // states, and a base that lacks changes is loaded together with them.
 
 // completion is what e.complete found about a base.

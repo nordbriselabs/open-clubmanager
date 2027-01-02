@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -62,6 +63,8 @@ type base struct {
 	branches string
 	// completion is set once it was checked against its own segments (complete).
 	completion *completion
+	// taken is set for a rebuild if it mayLack something (noteTaken), by device.
+	taken map[string]*takenAway
 }
 
 // snapUse says what examineSnapshot checks a snapshot for. The zero value is
@@ -186,6 +189,9 @@ func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *check
 	if err == nil && b != nil && rebuild != nil && !b.stillDue {
 		b.stillDue, err = e.staysDue(ctx, chain, s, b)
 	}
+	if err == nil && b != nil && rebuild != nil && b.mayLack() {
+		err = e.noteTaken(ctx, rebuild, s, b)
+	}
 	if err != nil {
 		if !unreadable(ctx, err) || st == nil || !st.warns() {
 			return nil, nil, err
@@ -199,14 +205,15 @@ func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *check
 }
 
 // rebuildSnapshot chooses the base for a rebuild after a revocation (§17.4)
-// of a scope without a pinned checkpoint entry. Unlike findSnapshot it does not
-// yet check a snapshot against its own segments, nor compare it with others. So
-// its base may lack changes this device has (ADR 0015, section 4; #998). It
-// returns the oldest snapshot that passes every check of §15.1 and also reaches
-// need (bridge), with the verified segments that close its gap. An older valid snapshot that falls
+// of a scope without a pinned checkpoint entry. It
+// returns the oldest snapshot that passes every check of §15.1, reaches
+// need (bridge) and is complete or can be completed (complete), with the verified segments
+// that close its gap. An older valid snapshot that falls
 // short of need, because segments after its frontier are missing (deleted
 // by a folder writer, compacted, still syncing) or do not verify, is
 // skipped: loading it would roll back data this device already verified.
+// If there is none, an open one is used, the oldest first (openRebuild). One that would lose a
+// change this device has (refusesBase) is skipped as well.
 // Without such a base it returns nil and a start with StartRebuildBehind
 // when a candidate was skipped for that (with a security warning when one
 // forks from the verified streams), or nil without a start when no snapshot
@@ -215,7 +222,7 @@ func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *check
 // Without any base the scope's own one is tried once more (withOwnBase). With an
 // error it returns the start as found until then.
 func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope, need map[string]target) (*base, *ScopeStart, error) {
-	segs, err := e.scopeSegments(ctx, s)
+	search, err := e.newOpenSearch(ctx, chain, s)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -227,38 +234,88 @@ func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db
 		return nil, nil, err
 	}
 	var st *ScopeStart // once a candidate was skipped
-	for _, c := range cands {
+	skip := func(fork bool) {
+		st = &ScopeStart{Scope: s, Reason: StartRebuildBehind, SecurityWarning: fork || (st != nil && st.SecurityWarning)}
+	}
+	// reaching returns the snapshot c if it may be used and reaches need, or nil.
+	reaching := func(c snapshotFile) (*base, error) {
 		raw, err := e.get(ctx, c.path)
 		if errors.Is(err, transport.ErrNotExist) {
-			continue
+			return nil, nil
 		}
 		if err != nil {
-			return nil, st, err
+			return nil, err
 		}
 		b, issue, err := e.examineSnapshot(ctx, chain, c.en, raw, snapUse{rebuild: c.lastResort})
-		if err != nil {
-			return nil, st, err
-		}
-		if issue != snapOK {
-			continue
+		if err != nil || issue != snapOK {
+			return nil, err
 		}
 		b.path = c.path
-		gap, v, err := e.bridge(ctx, chain, s, b.hdr.Streams, segs, need)
+		if refused, err := e.refusesBase(ctx, chain[len(chain)-1], s, b.hash, need); err != nil {
+			return nil, err
+		} else if refused {
+			skip(false)
+			return nil, nil
+		}
+		gap, v, err := e.bridge(ctx, chain, s, b.hdr.Streams, search.segs, need)
 		if err != nil {
-			return nil, st, err
+			return nil, err
 		}
 		if v != gapClosed {
-			st = &ScopeStart{Scope: s, Reason: StartRebuildBehind, SecurityWarning: v == gapFork || (st != nil && st.SecurityWarning)}
-			continue
+			skip(v == gapFork)
+			return nil, nil
 		}
 		b.gap = gap
+		return b, nil
+	}
+	use := func(b *base, st *ScopeStart) (*base, *ScopeStart, error) {
 		if st == nil || !st.SecurityWarning {
 			return b, nil, nil
 		}
-		st.Replacement = b.path
-		return b, st, nil
+		used := *st
+		used.Replacement = b.path
+		return b, &used, nil
 	}
-	return nil, st, nil
+	open := &openRebuild{openSearch: search, files: cands}
+	var left []snapshotFile
+	var starts []*ScopeStart // what was found before each of left
+	for _, c := range cands {
+		if !c.lastResort {
+			b, err := reaching(c)
+			if err != nil {
+				return nil, st, err
+			}
+			if b == nil {
+				continue
+			}
+			if ok, err := search.lacksNothing(ctx, b); err != nil {
+				return nil, st, err
+			} else if ok {
+				return use(b, st)
+			}
+		}
+		left, starts = append(left, c), append(starts, st)
+	}
+	for i, c := range left {
+		b, err := reaching(c)
+		if err != nil {
+			return nil, st, err
+		}
+		if b == nil {
+			continue
+		}
+		if ok, err := open.accepts(ctx, b); err != nil {
+			return nil, cmp.Or(open.contradiction, st), err
+		} else if !ok {
+			skip(false)
+			continue
+		}
+		if c.lastResort {
+			return use(b, st)
+		}
+		return use(b, starts[i])
+	}
+	return nil, cmp.Or(open.contradiction, st), nil
 }
 
 // rebuildNeed returns, for scope s with checkpoint entry sc (the zero entry,
@@ -689,7 +746,16 @@ func mayAuthor(v *acl.Version, h *segment.SnapshotHeader) bool {
 //
 // So is one whose base an older app version took although it lacks changes or holds
 // some that do not count (recheckBases).
+//
+// If a base would lose a change this device has (errClocksFellBack), the next one is tried.
+// Nothing was reset and nothing reported then. Without another base the scopes are kept
+// pending as above.
 func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
+	return e.untilKept(func() error { return e.revalidateOnce(ctx, chain, cp, rep) })
+}
+
+// revalidateOnce is one attempt of revalidate.
+func (e *Engine) revalidateOnce(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
 	head := chain[len(chain)-1]
 	self := e.self()
 	found := map[db.Scope]rebuildCause{}
@@ -949,6 +1015,9 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		}
 		return settleBranches(ctx, tx, rechecked, lost.due)
 	})
+	if errors.As(err, new(errClocksFellBack)) {
+		return err
+	}
 	var short errGapLost
 	if errors.As(err, &short) {
 		// No security warning for this: chooseBase already checked that every

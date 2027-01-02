@@ -239,20 +239,39 @@ func (e *node) rebuildsNothing(want ...ScopeStart) {
 }
 
 // The base of a device lacks a change whose segment is gone now, so it cannot be used for a
-// rebuild. The next candidate is open and contradicts nothing, but may lack what the device
-// holds.
-func TestRebuildUsesNoOpenOneAfterAnUnusableOne(t *testing.T) {
+// rebuild. The next candidate is open and contradicts nothing. It is used only if it holds what
+// the device has.
+func TestRebuildFromAnOpenOneAfterAnUnusableOne(t *testing.T) {
 	t.Parallel()
-	c := openClub(t, 3)
-	lacking := c.seals(c.a, 1, 3, lacks(2))
-	e := c.searches()
-	if rep := e.sync(); len(rep.Starts) != 0 || e.coreBase() != lacking || !e.has("m2") {
-		t.Fatalf("starts %+v, from %q", rep.Starts, e.coreBase())
+	for _, loses := range []bool{false, true} {
+		c := openClub(t, 3)
+		lacking := c.seals(c.a, 1, 3, lacks(2))
+		e := c.searches()
+		if rep := e.sync(); len(rep.Starts) != 0 || e.coreBase() != lacking || !e.has("m2") {
+			t.Fatalf("starts %+v, from %q", rep.Starts, e.coreBase())
+		}
+		edit := lacks()
+		if loses {
+			edit = lacks(2)
+		}
+		next := c.seals(c.r, 2, 3, edit)
+		c.remove(c.path(2))
+		c.noneBy(e) // it lacks nothing
+		if loses {
+			e.rebuildsNothing()
+			continue
+		}
+		cp, err := e.club.PinnedCheckpoint(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := e.eng.withKeys()
+		before, rep := e.dump(core), &Report{}
+		ok, err := e.eng.replaceBase(ctx, e.club.Chain(), cp, []db.Scope{core}, rep)
+		if done(); err != nil || !ok || e.coreBase() != next || e.dump(core) != before {
+			t.Errorf("rebuilt %v from %q, %v; starts %+v", ok, e.coreBase(), err, rep.Starts)
+		}
 	}
-	c.seals(c.r, 2, 3, nil)
-	c.remove(c.path(2))
-	c.noneBy(e) // it lacks nothing
-	e.rebuildsNothing()
 }
 
 // The base of a device is gone, and the only candidate for a rebuild is open and contradicts

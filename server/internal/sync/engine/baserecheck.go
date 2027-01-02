@@ -352,8 +352,18 @@ func (e *Engine) replaceBases(ctx context.Context, chain []*acl.Version, cp *che
 
 // replaceBase rebuilds scopes in one transaction and reports whether it did.
 // Otherwise nothing has changed, and the security warnings found are reported, also if
-// the search ended at a file that cannot be read now.
+// the search ended at a file that cannot be read now. If a base would lose a change this
+// device has, the next one is tried, as in revalidate.
 func (e *Engine) replaceBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, rep *Report) (done bool, err error) {
+	err = e.untilKept(func() error {
+		done, err = e.replaceBaseOnce(ctx, chain, cp, scopes, rep)
+		return err
+	})
+	return done, err
+}
+
+// replaceBaseOnce is one attempt of replaceBase.
+func (e *Engine) replaceBaseOnce(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, rep *Report) (done bool, err error) {
 	head := chain[len(chain)-1]
 	bases := map[db.Scope]*base{}
 	var starts []ScopeStart
@@ -423,8 +433,13 @@ func addStarts(starts, more []ScopeStart) []ScopeStart {
 }
 
 // rebuildFromBases rebuilds scopes in tx and notes the final erasures that do not
-// count any more. It returns the number of own segments with one read back.
+// count any more. It returns the number of own segments with one read back, or
+// errClocksFellBack if an open base lacks a change this device has (ADR 0015, section 4).
 func (e *Engine) rebuildFromBases(ctx context.Context, tx *sql.Tx, head *acl.Version, scopes []db.Scope, bases map[db.Scope]*base) (int, error) {
+	held, err := e.readHeld(ctx, tx, scopes, bases)
+	if err != nil {
+		return 0, err
+	}
 	purges, err := readBackBasePurges(ctx, tx, scopes, bases)
 	if err != nil {
 		return 0, err
@@ -435,6 +450,11 @@ func (e *Engine) rebuildFromBases(ctx context.Context, tx *sql.Tx, head *acl.Ver
 	}
 	if err := e.rebuildScopes(ctx, tx, head, scopes, bases); err != nil {
 		return 0, err
+	}
+	for _, h := range held {
+		if err := h.check(ctx, tx); err != nil {
+			return 0, err
+		}
 	}
 	return purges, e.noteUndone(ctx, tx, head, erased, scopes)
 }
