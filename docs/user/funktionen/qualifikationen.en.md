@@ -26,7 +26,7 @@ If a type shows **invalid**, another device stored a validity the app cannot cal
 
 ## Recording a qualification
 
-Click **Record qualification**, choose the member and type and enter the issue date. The expiry date is calculated from the validity; you can override it.
+Click **Record qualification**, choose the member and type and enter the issue date. The expiry date is calculated from the validity; you can override it. It must not be before the issue date. If you switch from a type with an **invalid** validity to another one, the app clears the expiry date.
 
 The **status** shows **Valid**, **Expires soon** or **Expired**. Qualifications that expire soon also appear on the [overview](dashboard.md).
 

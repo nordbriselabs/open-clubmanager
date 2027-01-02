@@ -1607,6 +1607,7 @@
         "invalidValidity": "ungültig",
         "invalidValidityHint": "Ein anderes Gerät hat eine ungültige Gültigkeit gespeichert. Sie bleibt, bis du hier eine Zahl von 1 bis 1200 speicherst. Soll die Qualifikation nicht ablaufen, speichere zuerst eine Zahl und leere danach das Feld.",
         "expiryRequired": "Bitte eintragen: Bei diesem Typ ist eine ungültige Gültigkeit gespeichert, daher lässt sich das Ablaufdatum nicht berechnen.",
+        "expiryTooEarly": "Das Ablaufdatum liegt vor dem Datum im Feld „{{field}}“.",
         "inspectionOnly": "Nur Einsichtsdatum speichern",
         "inspectionHint": "Neue Einträge dieses Typs speichern nur das Datum der Einsichtnahme, keine Notiz (§ 72a SGB VIII).",
         "notes": {

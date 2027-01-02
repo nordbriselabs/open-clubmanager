@@ -1011,6 +1011,7 @@
         "invalidValidity": "non valable",
         "invalidValidityHint": "Un autre appareil a enregistré une validité incorrecte. Elle reste en place jusqu'à l'enregistrement ici d'un nombre de 1 à 1200. Si la qualification ne doit pas expirer, enregistrez d'abord un nombre, puis videz le champ.",
         "expiryRequired": "Date à saisir : une validité incorrecte est enregistrée pour ce type, la date d'expiration ne peut donc pas être calculée.",
+        "expiryTooEarly": "La date d'expiration est antérieure à la date du champ « {{field}} ».",
         "inspectionOnly": "Enregistrer uniquement la date de consultation",
         "inspectionHint": "Les nouvelles entrées de ce type n'enregistrent que la date de consultation, sans note (§ 72a SGB VIII).",
         "notes": {
